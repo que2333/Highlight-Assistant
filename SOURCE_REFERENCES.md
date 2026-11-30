@@ -14,11 +14,14 @@
 - 对话顶部栏：`src/renderer/pages/home/components/ChatNavbar.tsx`
 - 消息输入框：`src/renderer/components/composer/ComposerSurface.tsx`
 - 对话空状态：`src/renderer/components/chat/primitives/EmptyState.tsx`
+- 响应设置浮层与强度滑杆：`src/renderer/components/ModelSpeedControl.tsx`、`ModelSpeedControl.css`
+- 思考强度与文案：`src/renderer/utils/reasoning.ts`、`src/renderer/types/reasoning.ts`、`src/renderer/i18n/locales/zh-cn.json`
+- 浮层与滑杆基础交互：`packages/ui/src/components/primitives/popover.tsx`、`slider.tsx`（Radix）
 
 ## 对照实现
 
 设置采用「工具栏 / 功能窗口 / 功能 / 高级」分组，保留本项目模型供应商、快捷问答、开机启动和发布版本入口。
-字体按 Windows 的 Microsoft YaHei UI / Microsoft YaHei / Segoe UI 回退栈设置；主题使用该版本默认绿色、明暗色令牌。
+字体按 Windows 的 Microsoft YaHei UI / Microsoft YaHei / Segoe UI 回退栈设置；保留该版本明暗色表面与边框令牌，强调色按用户要求改为红色。
 卡片内边距 16px、圆角 12px，内容外边距 24px，标题 15px，正文 14px。开关 44×22px，工具栏高 36px，结果窗口标题栏高 32px。
 
 已接入取词触发方式、工具栏紧凑模式、动作启用与排序、自定义提示词、翻译模型、跟随位置、记住结果窗口大小、自动关闭、自动置顶与透明度。
@@ -27,10 +30,13 @@
 ## 独立应用的范围
 
 本项目继续使用 Tauri 与现有模型接口，并非把 Cherry Studio 的 Electron、数据库或 Agent 运行时整体移植。
-应用名称保留「划词助手」，应用、托盘、工具栏、问 AI 与快捷问答统一使用蓝紫色对话图标。图形来源为 Lucide 0.511.0 的 `message-square-text`，许可见 `assets/LUCIDE-LICENSE`；应用图标源图为 `src-tauri/icons/app-icon.png`，网页使用同图缩小版本。
+应用名称保留「划词助手」。应用、托盘、工具栏品牌位与快捷问答左上角使用用户提供的插画；原图保存在 `assets/app-icon-source.png`。`scripts/prepare-app-icon.py` 沿主体圆角轮廓去除外围背景并生成透明 PNG，保留主体内部的渐变，再由 Tauri 生成 ICO、ICNS 及各尺寸 PNG。
+「问 AI」功能与快捷问答中央空状态改用 Lucide 0.511.0 的 `MessageCircleQuestion` 线性图标，使用正常前景色，不添加彩色底块。Lucide 许可见 `assets/LUCIDE-LICENSE`。快捷问答左上角标题不带灰色背景。
 Cherry 主窗口的引用目标在这里对应快捷问答；「问 AI」仍是本项目对话功能，不冒充 Cherry Agent。
 2026-11-30 按用户要求删除朗读与保存笔记入口及其实现，不放置 MCP、知识库、引用笔记、附件、语音输入或联网检索等未实现的聊天操作。
 快捷问答采用用户最后一张 Cherry 截图的顶部助手/模型选择、居中欢迎状态、底部圆角输入框与工具行布局。模型选择接入当前请求的真实供应商设置，保留新对话、清空输入、思考强度、发送、停止及窗口控制。
+思考入口使用 Cherry「响应设置」浮层与强度滑杆的结构、尺寸和交互，文案为「默认 / 关闭 / 轻度 / 低 / 中 / 高 / 最大」。支持鼠标拖动、滚轮、方向键、Home/End、默认/关闭快捷动作、Escape 和外部点击关闭；设置对话框内同样使用该控件。仅映射现有接口的 `default/none/minimal/low/medium/high/max`，不添加未支持的档位。滑杆、「更智能」、焦点及选中强调色按用户要求使用红色，最大档动效同样使用红色系。
+模型入口改为可搜索浮层，支持键盘选择；列表来自本应用已配置的供应商与模型，没有增加未实现的 Cherry 模型能力。
 自动下载安装更新的入口改为「查看发布版本」，打开 GitHub Releases，不再把尚未提供发布产物的更新流程呈现为可用功能。
 
 `npm run dev:preview` 仅用于浏览器界面预览，演示 AI 结果固定，不读取真实模型凭证、不启动系统取词。

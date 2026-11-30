@@ -18,11 +18,11 @@
    - 支持**添加自定义 OpenAI 兼容供应商**（名称、Base URL、API Key、模型 ID），支持拉取模型列表与连接测试；可单独指定翻译模型。
 3. **按场景自定义模型思考强度（Reasoning Effort）**
    - **划词翻译**：默认关闭思考（`none`），直出译文、极速响应。
-   - **划词解释** & **桌面弹窗助手**：可在设置页按场景自由配置思考强度（`关闭 / 极简 / 低 / 中 / 高 / 最高 / 默认`），快捷问答输入框底部也可临时切换。是否支持由模型服务决定。
+   - **划词解释** & **桌面弹窗助手**：可在设置页按场景自由配置思考强度（`默认 / 关闭 / 轻度 / 低 / 中 / 高 / 最大`），快捷问答输入框底部也可临时切换。响应设置采用 Cherry 风格滑杆浮层，支持拖动、滚轮及键盘调节。是否支持由模型服务决定。
 4. **全局快捷键桌面弹窗助手（Cherry 风格）**
    - 默认快捷键 `Option+Space`（macOS）/ `Alt+Space`（Windows），可在设置中自定义录制，支持多轮追问与 Markdown 渲染。
-   - 顶部可选择已配置模型；底部提供新对话、清空输入、思考强度、发送和停止。对话只在当前进程中保留。
-   - 应用、托盘、悬浮工具栏、问 AI 与快捷问答使用统一的蓝紫色图标。
+   - 顶部可搜索并选择已配置模型；底部提供新对话、清空输入、思考强度、发送和停止。对话只在当前进程中保留。
+   - 应用、托盘、悬浮工具栏品牌位与快捷问答左上角使用用户提供并去除外围背景的图标；问 AI 和中央欢迎状态使用独立的单色线性图标。强调色使用红色，标题无灰色底块。
 5. **GitHub Releases 发布入口**
    - 设置页或托盘菜单的「查看发布版本」打开 GitHub Releases，当前 UI 不提供应用内自动下载安装更新。
 
@@ -41,6 +41,10 @@ npm run tauri:build    # 打包正式版
 ```
 
 桌面开发需要 Rust 1.90 或更新版本；Windows 还需 MSVC C++ 工具、Windows SDK 和 WebView2。GitHub Actions 的 Check desktop app 会运行双平台构建与单元测试，并在通过后提供 Windows 预览程序。
+
+### 重新生成图标
+
+保留用户原图 `assets/app-icon-source.png`，使用 Python 和 Pillow 执行 `python scripts/prepare-app-icon.py`，再执行 `npm exec tauri icon -- src-tauri/icons/app-icon.png`。该脚本保留主体的完整圆角边缘，将外围背景设为透明，不拉伸主体。
 
 ### 发布新版本（macOS + Windows 双端构建）
 1. 同步更新 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 的 `version`。

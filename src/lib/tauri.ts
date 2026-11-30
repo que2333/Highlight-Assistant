@@ -4,13 +4,13 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "max" | "default";
 
 export const REASONING_EFFORT_OPTIONS: { value: ReasoningEffort; label: string; short: string }[] = [
-  { value: "none", label: "关闭思考（最快）", short: "关闭思考" },
-  { value: "minimal", label: "极简思考 (minimal)", short: "极简思考" },
-  { value: "low", label: "低强度 (low)", short: "低思考" },
-  { value: "medium", label: "中强度 (medium)", short: "中思考" },
-  { value: "high", label: "高强度 (high)", short: "高思考" },
-  { value: "max", label: "最高强度 (max)", short: "最高思考" },
-  { value: "default", label: "跟随模型默认", short: "默认" },
+  { value: "default", label: "默认", short: "默认" },
+  { value: "none", label: "关闭", short: "关闭" },
+  { value: "minimal", label: "轻度", short: "轻度" },
+  { value: "low", label: "低", short: "低" },
+  { value: "medium", label: "中", short: "中" },
+  { value: "high", label: "高", short: "高" },
+  { value: "max", label: "最大", short: "最大" },
 ];
 
 export interface ProviderConfig {

@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { ArrowDown, ArrowUp, Check, ChevronRight, GripVertical, Pencil, Plus, RotateCcw, Settings2, Trash2, X } from "lucide-react";
-import { api, REASONING_EFFORT_OPTIONS, type AppSettings, type CustomAction, type ReasoningEffort } from "../lib/tauri";
+import { api, type AppSettings, type CustomAction } from "../lib/tauri";
 import { DEFAULT_ACTION_ORDER, getActions, normalizeSettings } from "../lib/selection";
 import { Help, Modal, RadioOptions, SettingGroup, SettingRow, Switch } from "../components/SettingsPrimitives";
 import { ActionDialog, FilterDialog, ProviderDialog, ShortcutDialog } from "../components/SettingsDialogs";
 import { SelectionToolbar } from "../components/SelectionToolbar";
+import { ReasoningControl } from "../components/ReasoningControl";
 
 type Dialog = "providers" | "filter" | "action" | "search" | "reset" | "quick-shortcut" | "selection-shortcut" | "models" | null;
 
@@ -121,7 +122,7 @@ export function SettingsWindow() {
       <button className="cs-icon-button" title={enable ? "禁用" : "启用"} aria-label={`${enable ? "禁用" : "启用"}${action.name}`} onClick={() => toggleAction(action.id, !enable)}>{enable ? <X size={14} /> : <Plus size={14} />}</button>
     </div>
   </div>;
-  const effortSelect = (field: "translateReasoningEffort" | "explainReasoningEffort" | "quickAskReasoningEffort", label: string) => <SettingRow title={label}><select aria-label={label} className="cs-select" value={settings[field]} onChange={(event) => void commit({ [field]: event.target.value as ReasoningEffort })}>{REASONING_EFFORT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></SettingRow>;
+  const effortSelect = (field: "translateReasoningEffort" | "explainReasoningEffort" | "quickAskReasoningEffort", label: string) => <SettingRow title={label}><ReasoningControl label={label} value={settings[field]} onChange={(value) => void commit({ [field]: value })} /></SettingRow>;
 
   return <main className="settings-page"><div className="settings-column">
     <section className="setting-group"><header className="setting-group-title"><div className="setting-header"><h1>划词助手</h1><a className="cs-link" href="https://github.com/que2333/Highlight-Assistant/issues" target="_blank" rel="noreferrer" onClick={(event) => { event.preventDefault(); void api.openExternal(event.currentTarget.href).catch((error) => setStatus({ text: String(error), error: true })); }}>FAQ &amp; 反馈</a></div><div className="settings-enable"><span>启用</span><Switch label="启用划词助手" checked={settings.selectionEnabled} onChange={(value) => void commit({ selectionEnabled: value, autoPopupOnSelect: true })} /></div></header>{!settings.selectionEnabled && <div className="toolbar-preview"><SelectionToolbar actions={enabled} compact={settings.toolbarCompact} onAction={() => setStatus({ text: "划词助手已关闭，启用后可使用工具栏。" })} /></div>}</section>

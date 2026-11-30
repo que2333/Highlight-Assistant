@@ -3,7 +3,7 @@ import {
   Quote, Search, WandSparkles, Sparkles, BookOpen, Code, PenLine, ScanText,
 } from "lucide-react";
 import type { ComponentType } from "react";
-import { AppIcon } from "../components/AppIcon";
+import { AskAiIcon } from "../components/AskAiIcon";
 import type { AppSettings, CustomAction } from "./tauri";
 
 export interface SelectionAction {
@@ -27,7 +27,7 @@ export const BUILTIN_ACTIONS: SelectionAction[] = [
   { id: "copy", name: "复制", icon: ClipboardCopy },
   { id: "quote", name: "引用", icon: Quote },
   { id: "polish", name: "优化", icon: WandSparkles },
-  { id: "ask", name: "问 AI", icon: AppIcon },
+  { id: "ask", name: "问 AI", icon: AskAiIcon },
 ];
 
 export const DEFAULT_ACTION_ORDER = BUILTIN_ACTIONS.map((action) => action.id);
