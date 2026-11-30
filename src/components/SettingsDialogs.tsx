@@ -14,6 +14,7 @@ export function ProviderDialog({ settings, onSave, onClose }: {
   const [models, setModels] = useState<string[]>([]);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const [messageError, setMessageError] = useState(false);
   const provider = providers.find((item) => item.id === selectedId) ?? providers[0];
   const update = (patch: Partial<ProviderConfig>) => setProviders((current) => current.map((item) => item.id === provider.id ? { ...item, ...patch } : item));
   const draft = (): AppSettings => {
@@ -21,8 +22,8 @@ export function ProviderDialog({ settings, onSave, onClose }: {
     return { ...settings, providers, activeProviderId: active.id, baseUrl: active.baseUrl, apiKey: active.apiKey, model: active.model };
   };
   const task = async (name: string, run: () => Promise<void>) => {
-    setBusy(name); setMessage("");
-    try { await run(); } catch (error) { setMessage(String(error)); } finally { setBusy(""); }
+    setBusy(name); setMessage(""); setMessageError(false);
+    try { await run(); } catch (error) { setMessageError(true); setMessage(String(error)); } finally { setBusy(""); }
   };
   const save = () => task("save", async () => {
     if (providers.some((item) => !/^https?:\/\//.test(item.baseUrl.trim()) || !item.model.trim())) throw new Error("请为每个供应商填写 HTTP(S) API 地址和模型 ID。");
@@ -54,7 +55,7 @@ export function ProviderDialog({ settings, onSave, onClose }: {
           <button className="cs-button" disabled={provider.id === activeId} onClick={() => setActiveId(provider.id)}>设为默认</button>
           <button className="cs-icon-button danger" aria-label="删除供应商" disabled={providers.length === 1} onClick={() => { const remaining = providers.filter((item) => item.id !== provider.id); setProviders(remaining); setSelectedId(remaining[0].id); if (activeId === provider.id) setActiveId(remaining[0].id); }}><Trash2 size={15} /></button>
         </div>
-        {message && <p role="status" className="cs-field-hint" style={{ overflowWrap: "anywhere" }}>{message}</p>}
+        {message && <p role={messageError ? "alert" : "status"} className={`cs-field-hint ${messageError ? "cs-error" : "cs-success"}`} style={{ overflowWrap: "anywhere" }}>{message}</p>}
       </div>
     </div>
   </Modal>;

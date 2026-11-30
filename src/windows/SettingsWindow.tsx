@@ -26,7 +26,7 @@ export function SettingsWindow() {
   const pending = useRef(0);
   const [platform, setPlatform] = useState("windows");
   const [version, setVersion] = useState("0.2.3");
-  const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
+  const [status, setStatus] = useState<{ text: string; error?: boolean; warning?: boolean } | null>(null);
   const [loadingError, setLoadingError] = useState("");
   const [dialog, setDialog] = useState<Dialog>(null);
   const [editingAction, setEditingAction] = useState<CustomAction | null>(null);
@@ -47,7 +47,7 @@ export function SettingsWindow() {
         const saved = await api.saveSettings(next);
         if (ownRevision === revision.current) apply(saved);
         const warning = await api.getStartupWarning().catch(() => null);
-        setStatus({ text: warning ?? "设置已保存", error: !!warning });
+        setStatus({ text: warning ?? "设置已保存", warning: !!warning });
         return true;
       } catch (error) {
         setStatus({ text: `保存失败：${String(error)}`, error: true });
@@ -68,7 +68,7 @@ export function SettingsWindow() {
   useEffect(() => {
     void Promise.all([api.getPlatform(), api.getSettings(), getVersion().catch(() => "0.2.3"), api.getStartupWarning().catch(() => null)]).then(([os, saved, appVersion, warning]) => {
       setPlatform(os); document.body.dataset.platform = os; apply(saved); setVersion(appVersion);
-      if (warning) setStatus({ text: warning, error: true });
+      if (warning) setStatus({ text: warning, warning: true });
       if (os === "macos") void api.checkAccessibility(false).then(setTrusted);
     }).catch((error) => setLoadingError(String(error)));
     const listeners = [
@@ -78,7 +78,7 @@ export function SettingsWindow() {
     ];
     return () => { listeners.forEach((listener) => void listener.then((unlisten) => unlisten())); };
   }, [checkUpdate]);
-  useEffect(() => { if (!status || status.error) return; const timer = setTimeout(() => setStatus(null), 1800); return () => clearTimeout(timer); }, [status]);
+  useEffect(() => { if (!status || status.error || status.warning) return; const timer = setTimeout(() => setStatus(null), 1800); return () => clearTimeout(timer); }, [status]);
   useEffect(() => {
     if (platform !== "macos" || trusted) return;
     const focus = () => void api.checkAccessibility(false).then(setTrusted);
@@ -158,7 +158,7 @@ export function SettingsWindow() {
     </SettingGroup>
     <footer className="settings-footnote"><span>划词助手</span><span>设置自动保存</span></footer>
   </div>
-  {status && <div className="settings-status" role={status.error ? "alert" : "status"} data-error={status.error}>{!status.error && <Check size={14} />}<span>{status.text}</span><button className="cs-icon-button" aria-label="关闭提示" onClick={() => setStatus(null)}><X size={12} /></button></div>}
+  {status && <div className="settings-status" role={status.error || status.warning ? "alert" : "status"} data-error={status.error} data-warning={status.warning}>{!status.error && !status.warning && <Check size={14} className="settings-status-success" />}<span>{status.text}</span><button className="cs-icon-button" aria-label="关闭提示" onClick={() => setStatus(null)}><X size={12} /></button></div>}
   {dialog === "providers" && <ProviderDialog settings={settings} onSave={commit} onClose={() => setDialog(null)} />}
   {dialog === "filter" && settings.selectionFilterMode !== "off" && <FilterDialog mode={settings.selectionFilterMode} values={settings[settings.selectionFilterMode]} onSave={(values) => commit({ [settings.selectionFilterMode]: values })} onClose={() => setDialog(null)} />}
   {dialog === "action" && <ActionDialog action={editingAction} settings={settings} onClose={() => setDialog(null)} onSave={(action) => commit({ customActions: [...settings.customActions.filter((item) => item.id !== action.id), action], selectionActionOrder: settings.selectionActionOrder.includes(action.id) ? settings.selectionActionOrder : [...settings.selectionActionOrder, action.id] })} />}
