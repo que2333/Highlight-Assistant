@@ -38,6 +38,7 @@ mockIPC(async (command, payload = {}) => {
   switch (command) {
     case "get_platform": return "windows";
     case "get_settings": return structuredClone(settings);
+    case "get_startup_warning": return null;
     case "plugin:app|version": return "0.2.3";
     case "save_app_settings":
       if (payload.newSettings.quickAskShortcut === payload.newSettings.selectionShortcut) throw new Error("取词快捷键不能与快捷问答快捷键相同");
@@ -87,7 +88,7 @@ const server = await createServer({
   root,
   plugins: [{
     name: "browser-preview-only",
-    transformIndexHtml: (html) => html.replace('src="/src/main.tsx"', 'src="/__preview.js"'),
+    transformIndexHtml: { order: "pre", handler: (html) => html.replace(/src="\/src\/main\.tsx(?:\?[^\"]*)?"/g, 'src="/__preview.js"') },
     resolveId: (source) => source === "/__preview.js" ? "\0preview" : undefined,
     load: (id) => id === "\0preview" ? previewModule : undefined,
   }],

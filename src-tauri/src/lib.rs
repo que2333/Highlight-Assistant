@@ -26,6 +26,7 @@ pub struct AppState {
     pub action_session_id: Mutex<String>,
     pub quick_ask_session_id: Mutex<String>,
     pub tray_toggle_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    pub startup_warning: Mutex<Option<String>>,
 }
 
 fn tray_selection_label(enabled: bool) -> &'static str {
@@ -66,6 +67,9 @@ fn get_platform() -> &'static str {
 fn get_settings(state: State<'_, AppState>) -> AppSettings {
     state.settings.lock().clone()
 }
+
+#[tauri::command]
+fn get_startup_warning(state: State<'_, AppState>) -> Option<String> { state.startup_warning.lock().clone() }
 
 #[tauri::command]
 fn import_opencode_key() -> Result<String, String> {
@@ -136,6 +140,7 @@ fn save_app_settings(
         }
     }
     state.shortcut_recording.store(false, Ordering::SeqCst);
+    *state.startup_warning.lock() = None;
 
     *state.settings.lock() = new_settings.clone();
 
@@ -682,6 +687,7 @@ pub fn run() {
             action_session_id: Mutex::new(format!("ses_liteask_act_{}", Uuid::new_v4())),
             quick_ask_session_id: Mutex::new(format!("ses_liteask_ask_{}", Uuid::new_v4())),
             tray_toggle_item: Mutex::new(None),
+            startup_warning: Mutex::new(None),
         })
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -780,8 +786,12 @@ pub fn run() {
             // Register global shortcut for Quick Ask
             if let Err(err) = register_shortcut(&handle, &initial_shortcut) {
                 eprintln!("[划词助手] {err}");
+                *handle.state::<AppState>().startup_warning.lock() = Some(format!("快捷问答快捷键不可用，可能已被其他程序占用。请在「应用设置」中更换快捷键。{err}"));
             }
-            if let Err(error) = register_selection_shortcut(&handle, &initial_settings) { eprintln!("[划词助手] {error}"); }
+            if let Err(error) = register_selection_shortcut(&handle, &initial_settings) {
+                eprintln!("[划词助手] {error}");
+                *handle.state::<AppState>().startup_warning.lock() = Some(format!("取词快捷键不可用，请更换取词快捷键。{error}"));
+            }
 
             // Initialize cross-platform selection monitor
             let monitor_ok = selection::init(
@@ -810,7 +820,7 @@ pub fn run() {
             let _ = monitor_ok;
 
             // If API key is empty on first launch, open Settings so user can configure/import it
-            if initial_settings.api_key.trim().is_empty() {
+            if initial_settings.api_key.trim().is_empty() || handle.state::<AppState>().startup_warning.lock().is_some() || std::env::args().any(|argument| argument == "--settings") {
                 show_settings_window(&handle);
             }
 
@@ -819,6 +829,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_platform,
             get_settings,
+            get_startup_warning,
             save_app_settings,
             set_shortcut_recording,
             update_quick_ask_shortcut,

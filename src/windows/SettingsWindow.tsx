@@ -78,8 +78,9 @@ export function SettingsWindow() {
   }, []);
 
   useEffect(() => {
-    void Promise.all([api.getPlatform(), api.getSettings(), getVersion().catch(() => "0.2.3")]).then(([os, saved, appVersion]) => {
+    void Promise.all([api.getPlatform(), api.getSettings(), getVersion().catch(() => "0.2.3"), api.getStartupWarning().catch(() => null)]).then(([os, saved, appVersion, warning]) => {
       setPlatform(os); document.body.dataset.platform = os; apply(saved); setVersion(appVersion);
+      if (warning) setStatus({ text: warning, error: true });
       if (os === "macos") void api.checkAccessibility(false).then(setTrusted);
     }).catch((error) => setLoadingError(String(error)));
     const listeners = [

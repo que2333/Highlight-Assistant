@@ -205,7 +205,7 @@ h1, h2, p { margin: 0; }
 .chat-message .copy-message { opacity: 0; margin-top: 6px; }
 .chat-message:hover .copy-message, .chat-message:focus-within .copy-message { opacity: 1; }
 .reasoning-block { border-left: 2px solid var(--border-color); padding: 4px 12px; margin-bottom: 12px; font-size: 12px; color: var(--text-secondary); }
-@media (max-width: 640px) { .settings-page { padding: 16px; } .setting-group { padding: 14px; } .setting-header { flex-wrap: wrap; } .cs-fields-grid { grid-template-columns: 1fr; } .provider-layout { grid-template-columns: 1fr; } .provider-sidebar { border-right: 0; border-bottom: 1px solid var(--border-color); padding: 0 0 12px; flex-direction: row; flex-wrap: wrap; } .setting-control { max-width: 100%; } .model-name { max-width: 140px; } }
+@media (max-width: 640px) { .setting-header { flex-wrap: wrap; } .cs-fields-grid { grid-template-columns: 1fr; } .provider-layout { grid-template-columns: 1fr; } .provider-sidebar { border-right: 0; border-bottom: 1px solid var(--border-color); padding: 0 0 12px; flex-direction: row; flex-wrap: wrap; } .setting-control { max-width: 100%; } .model-name { max-width: 140px; } }
 
 .glass-panel {
   background: var(--surface);

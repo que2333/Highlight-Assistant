@@ -108,6 +108,7 @@ export function createRequestId(): string {
 export const api = {
   getPlatform: () => invoke<string>("get_platform"),
   getSettings: () => invoke<AppSettings>("get_settings"),
+  getStartupWarning: () => invoke<string | null>("get_startup_warning"),
   saveSettings: (newSettings: AppSettings) =>
     invoke<AppSettings>("save_app_settings", { newSettings }),
   setShortcutRecording: (recording: boolean) =>
