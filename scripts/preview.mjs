@@ -7,7 +7,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 let settings = {
   apiKey: "", baseUrl: "https://api.example.com/v1", model: "演示模型",
-  providers: [{ id: "preview", name: "演示供应商", baseUrl: "https://api.example.com/v1", apiKey: "", model: "演示模型" }],
+  providers: [{ id: "preview", name: "演示供应商", baseUrl: "https://api.example.com/v1", apiKey: "", model: "演示模型" }, { id: "preview-secondary", name: "备用演示供应商", baseUrl: "https://api.example.com/v1", apiKey: "", model: "备用演示模型" }],
   activeProviderId: "preview", quickAskShortcut: "Alt+Space", selectionEnabled: true,
   autoPopupOnSelect: true, translateTargetLang: "zh-CN", blacklist: ["explorer.exe", "snipaste.exe"],
   whitelist: [], selectionFilterMode: "blacklist", toolbarCompact: false,
@@ -48,7 +48,7 @@ mockIPC(async (command, payload = {}) => {
     case "cancel_ai": cancelled.add(payload.requestId); return;
     case "run_selection_ai":
       demoResponse(payload.requestId, payload.action === "translate" ? "一个小工具，能为你的日常工作带来很大的改变。\\n\\n*这是固定的界面演示结果，没有调用真实 AI。*" : "这是固定的界面演示结果。\\n\\n- 可检查排版、复制、重新生成和停止功能。\\n- 真实 AI 需要在桌面版配置模型服务。"); return payload.requestId;
-    case "run_quick_ask_ai": demoResponse(payload.requestId, "这是浏览器预览中的固定演示回答。真实模型调用、全局快捷键及系统取词请在桌面版验证。"); return payload.requestId;
+    case "run_quick_ask_ai": demoResponse(payload.requestId, "当前演示模型：" + (settings.providers.find(provider => provider.id === payload.providerId)?.model ?? settings.model) + "。\\n\\n这是浏览器预览中的固定演示回答。真实模型调用、全局快捷键及系统取词请在桌面版验证。"); return payload.requestId;
     case "open_settings": case "hide_window": location.hash = "/settings"; return;
     case "open_external": window.open(payload.url, "_blank", "noopener,noreferrer"); return;
     case "toggle_quick_ask_cmd": location.hash = "/quick-ask"; return;
@@ -74,9 +74,10 @@ notice.append(navigation); document.body.prepend(notice);
 const fit = () => {
   const target = document.getElementById("root"); target.style.height = "calc(100% - " + notice.getBoundingClientRect().height + "px)";
   const floating = location.hash !== "#/settings" && location.hash !== "";
-  target.style.maxWidth = floating && location.hash !== "#/toolbar" ? (location.hash === "#/action" ? "440px" : "640px") : "";
-  target.style.maxHeight = floating && location.hash !== "#/toolbar" ? (location.hash === "#/action" ? "380px" : "500px") : "";
-  target.style.margin = floating ? "24px auto" : "0";
+  const expanded = new URLSearchParams(location.search).get("layout") === "full";
+  target.style.maxWidth = floating && !expanded && location.hash !== "#/toolbar" ? (location.hash === "#/action" ? "440px" : "640px") : "";
+  target.style.maxHeight = floating && !expanded && location.hash !== "#/toolbar" ? (location.hash === "#/action" ? "380px" : "500px") : "";
+  target.style.margin = floating && !expanded ? "24px auto" : "0";
   document.body.style.background = floating ? "var(--surface-subtle)" : "var(--surface)";
 };
 window.addEventListener("hashchange", () => { fit(); setTimeout(seed, 180); });

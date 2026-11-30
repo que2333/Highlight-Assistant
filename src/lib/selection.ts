@@ -1,17 +1,18 @@
 import {
   Bot, ClipboardCopy, FileQuestion, Languages, ListCollapse, MessageSquare,
   Quote, Search, WandSparkles, Sparkles, BookOpen, Code, PenLine, ScanText,
-  type LucideIcon,
 } from "lucide-react";
+import type { ComponentType } from "react";
+import { AppIcon } from "../components/AppIcon";
 import type { AppSettings, CustomAction } from "./tauri";
 
 export interface SelectionAction {
   id: string;
   name: string;
-  icon: LucideIcon;
+  icon: ComponentType<{ size?: number; className?: string }>;
 }
 
-export const ACTION_ICONS: Record<string, LucideIcon> = {
+export const ACTION_ICONS: Record<string, SelectionAction["icon"]> = {
   "sparkles": Sparkles, "file-question": FileQuestion, "languages": Languages,
   "list-collapse": ListCollapse, "search": Search, "clipboard-copy": ClipboardCopy,
   "quote": Quote, "wand-sparkles": WandSparkles, "bot": Bot,
@@ -26,7 +27,7 @@ export const BUILTIN_ACTIONS: SelectionAction[] = [
   { id: "copy", name: "复制", icon: ClipboardCopy },
   { id: "quote", name: "引用", icon: Quote },
   { id: "polish", name: "优化", icon: WandSparkles },
-  { id: "ask", name: "问 AI", icon: Bot },
+  { id: "ask", name: "问 AI", icon: AppIcon },
 ];
 
 export const DEFAULT_ACTION_ORDER = BUILTIN_ACTIONS.map((action) => action.id);

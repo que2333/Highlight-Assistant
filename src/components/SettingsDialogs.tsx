@@ -68,6 +68,7 @@ export function ActionDialog({ action, settings, onSave, onClose }: {
   const [saving, setSaving] = useState(false);
   const submit = async () => {
     if (!draft.name.trim() || !draft.prompt.trim()) { setError("请填写名称和提示词。"); return; }
+    if (!action && settings.customActions.length >= 10) { setError("最多添加 10 个自定义功能，请先删除不再使用的功能。"); return; }
     setSaving(true);
     if (await onSave({ ...draft, name: draft.name.trim(), prompt: draft.prompt.trim() })) onClose();
     setSaving(false);

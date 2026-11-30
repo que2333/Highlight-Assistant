@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Check, Sparkles } from "lucide-react";
+import { Check } from "lucide-react";
+import { AppIcon } from "./AppIcon";
 import type { SelectionAction } from "../lib/selection";
 
 export function SelectionToolbar({ actions, compact, onAction, draggable = false, copied = false }: {
@@ -8,7 +9,7 @@ export function SelectionToolbar({ actions, compact, onAction, draggable = false
   const [active, setActive] = useState<string | null>(null);
   return <div className="selection-toolbar" data-ui="selection.toolbar">
     <div className="selection-toolbar-logo" data-tauri-drag-region={draggable || undefined}>
-      <Sparkles size={22} aria-hidden="true" style={{ pointerEvents: "none" }} />
+      <AppIcon size={22} />
     </div>
     {actions.map((action) => {
       const Icon = action.id === "copy" && copied ? Check : action.icon;

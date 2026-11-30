@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
-import { check, type Update } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
-import { ArrowDown, ArrowUp, Check, ChevronRight, GripVertical, Loader2, Pencil, Plus, RotateCcw, Settings2, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronRight, GripVertical, Pencil, Plus, RotateCcw, Settings2, Trash2, X } from "lucide-react";
 import { api, REASONING_EFFORT_OPTIONS, type AppSettings, type CustomAction, type ReasoningEffort } from "../lib/tauri";
 import { DEFAULT_ACTION_ORDER, getActions, normalizeSettings } from "../lib/selection";
 import { Help, Modal, RadioOptions, SettingGroup, SettingRow, Switch } from "../components/SettingsPrimitives";
@@ -35,12 +33,6 @@ export function SettingsWindow() {
   const [dropId, setDropId] = useState<string | null>(null);
   const [searchUrl, setSearchUrl] = useState("");
   const [trusted, setTrusted] = useState(true);
-  const [checking, setChecking] = useState(false);
-  const [installing, setInstalling] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [updateText, setUpdateText] = useState("");
-  const [updateVersion, setUpdateVersion] = useState("");
-  const updateRef = useRef<Update | null>(null);
   const apply = (value: AppSettings) => { const normalized = normalizeSettings(value); current.current = normalized; setSettings(normalized); };
 
   const commit = useCallback((patch: Partial<AppSettings>): Promise<boolean> => {
@@ -53,7 +45,8 @@ export function SettingsWindow() {
       try {
         const saved = await api.saveSettings(next);
         if (ownRevision === revision.current) apply(saved);
-        setStatus({ text: "设置已保存" });
+        const warning = await api.getStartupWarning().catch(() => null);
+        setStatus({ text: warning ?? "设置已保存", error: !!warning });
         return true;
       } catch (error) {
         setStatus({ text: `保存失败：${String(error)}`, error: true });
@@ -67,14 +60,8 @@ export function SettingsWindow() {
     return result;
   }, []);
 
-  const checkUpdate = useCallback(async () => {
-    setChecking(true); setUpdateText("");
-    try {
-      const update = await check(); updateRef.current = update;
-      setUpdateVersion(update?.version ?? "");
-      setUpdateText(update ? `发现新版本 ${update.version}` : "当前已是最新版本");
-    } catch (error) { setUpdateText(`检查更新失败：${String(error)}`); }
-    finally { setChecking(false); }
+  const checkUpdate = useCallback(() => {
+    void api.openExternal("https://github.com/que2333/Highlight-Assistant/releases").catch((error) => setStatus({ text: String(error), error: true }));
   }, []);
 
   useEffect(() => {
@@ -151,7 +138,7 @@ export function SettingsWindow() {
       <SettingRow title="自动置顶" description="新打开的功能窗口自动置顶。"><Switch label="自动置顶" checked={settings.autoPin} onChange={(value) => void commit({ autoPin: value })} /></SettingRow>
       <SettingRow title="透明度"><OpacityControl value={settings.windowOpacity} onCommit={(value) => void commit({ windowOpacity: value })} /></SettingRow>
     </SettingGroup>
-    <SettingGroup title="功能" action={<div className="cs-input-row"><button className="cs-icon-button" aria-label="重置功能" title="重置功能" onClick={() => setDialog("reset")}><RotateCcw size={16} /></button><button className="cs-icon-button" aria-label="添加功能" title="添加功能" onClick={() => { setEditingAction(null); setDialog("action"); }}><Plus size={18} /></button></div>}>
+    <SettingGroup title="功能" action={<div className="cs-input-row"><button className="cs-icon-button" aria-label="重置功能" title="重置功能" onClick={() => setDialog("reset")}><RotateCcw size={16} /></button><button className="cs-icon-button" aria-label="添加功能" title={settings.customActions.length >= 10 ? "最多添加 10 个自定义功能" : "添加功能"} disabled={settings.customActions.length >= 10} onClick={() => { setEditingAction(null); setDialog("action"); }}><Plus size={18} /></button></div>}>
       <SettingRow title="默认模型"><span className="model-name" title={provider?.model}>{provider?.model || "未设置"}</span><button className="cs-icon-button" aria-label="配置默认模型" onClick={() => setDialog("providers")}><ChevronRight size={16} /></button></SettingRow>
       <SettingRow title="翻译模型" description="可单独指定翻译模型；未指定时使用默认模型。"><select className="cs-select" aria-label="翻译模型" value={settings.translateProviderId} onChange={(event) => void commit({ translateProviderId: event.target.value })}><option value="">默认模型</option>{settings.providers.map((item) => <option key={item.id} value={item.id}>{item.name} / {item.model}</option>)}</select><button className="cs-icon-button" aria-label="模型与推理设置" onClick={() => setDialog("models")}><Settings2 size={14} /></button></SettingRow>
       <div className="toolbar-preview"><SelectionToolbar actions={enabled} compact={settings.toolbarCompact} onAction={(id) => { const item = actions.find((action) => action.id === id); setStatus({ text: `预览：${item?.name}。在其他应用选中文字后即可使用。` }); }} /></div>
@@ -166,9 +153,7 @@ export function SettingsWindow() {
       <SettingRow title="快捷问答" description="使用全局快捷键打开独立的 AI 对话窗口。"><button className="cs-button cs-mono" onClick={() => setDialog("quick-shortcut")}>{settings.quickAskShortcut}</button></SettingRow>
       <SettingRow title="开机启动"><Switch label="开机启动" checked={settings.launchAtLogin} onChange={(value) => void commit({ launchAtLogin: value })} /></SettingRow>
       <SettingRow title="模型服务"><button className="cs-button" onClick={() => setDialog("providers")}>管理供应商<ChevronRight size={14} /></button></SettingRow>
-      <SettingRow title="版本"><span className="cs-field-hint">v{version}</span><button className="cs-button" disabled={checking} onClick={() => void checkUpdate()}>{checking && <Loader2 size={13} className="animate-spin" />}检查更新</button></SettingRow>
-      {updateText && <p role="status" className="cs-field-hint mt-3" style={{ overflowWrap: "anywhere" }}>{updateText}</p>}
-      {updateVersion && <button className="cs-button mt-3" disabled={installing} onClick={() => { setInstalling(true); let downloaded = 0; let total = 0; void updateRef.current?.downloadAndInstall((event) => { if (event.event === "Started") total = event.data.contentLength ?? 0; if (event.event === "Progress") { downloaded += event.data.chunkLength; if (total) setProgress(Math.round(downloaded / total * 100)); } }).then(() => relaunch()).catch((error) => { setInstalling(false); setUpdateText(String(error)); }); }}>{installing ? `下载中 ${progress}%` : `安装 v${updateVersion}`}</button>}
+      <SettingRow title="版本"><span className="cs-field-hint">v{version}</span><button className="cs-button" onClick={checkUpdate}>查看发布版本</button></SettingRow>
     </SettingGroup>
     <footer className="settings-footnote"><span>划词助手</span><span>设置自动保存</span></footer>
   </div>

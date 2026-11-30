@@ -140,7 +140,10 @@ fn save_app_settings(
         }
     }
     state.shortcut_recording.store(false, Ordering::SeqCst);
-    *state.startup_warning.lock() = None;
+    *state.startup_warning.lock() = if !new_settings.quick_ask_shortcut.trim().is_empty()
+        && !app.global_shortcut().is_registered(new_settings.quick_ask_shortcut.as_str()) {
+        Some("快捷问答快捷键不可用，可能已被其他程序占用。请在「应用设置」中更换快捷键。".to_string())
+    } else { None };
 
     *state.settings.lock() = new_settings.clone();
 
@@ -338,15 +341,6 @@ fn open_external_url(url: &str) -> Result<(), String> {
 fn open_external(url: String) -> Result<(), String> { open_external_url(&url) }
 
 #[tauri::command]
-fn save_note(source: String, content: String) -> Result<String, String> {
-    let directory = dirs::document_dir().ok_or("无法定位文档目录")?.join("Highlight-Assistant");
-    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-    let path = directory.join(format!("note-{}.md", Uuid::new_v4()));
-    std::fs::write(&path, format!("# 划词笔记\n\n## 原文\n\n{source}\n\n## 结果\n\n{content}\n")).map_err(|error| error.to_string())?;
-    Ok(path.to_string_lossy().into_owned())
-}
-
-#[tauri::command]
 fn open_settings(app: AppHandle) {
     show_settings_window(&app);
 }
@@ -476,8 +470,16 @@ fn run_quick_ask_ai(
     request_id: String,
     messages: Vec<ChatMessage>,
     reasoning_effort: Option<String>,
+    provider_id: Option<String>,
 ) -> Result<String, String> {
-    let settings = state.settings.lock().clone();
+    let mut settings = state.settings.lock().clone();
+    if let Some(id) = provider_id.filter(|id| !id.is_empty()) {
+        let provider = settings.providers.iter().find(|provider| provider.id == id)
+            .ok_or("所选模型已被删除，请重新选择模型。")?;
+        settings.base_url = provider.base_url.clone();
+        settings.api_key = provider.api_key.clone();
+        settings.model = provider.model.clone();
+    }
     let req_id = if request_id.trim().is_empty() {
         Uuid::new_v4().to_string()
     } else {
@@ -607,7 +609,7 @@ fn setup_tray(app: &AppHandle, initial_selection_enabled: bool) -> tauri::Result
         None::<&str>,
     )?;
     let settings_item = MenuItem::with_id(app, "tray_settings", "偏好设置...", true, None::<&str>)?;
-    let update_item = MenuItem::with_id(app, "tray_check_update", "检查更新...", true, None::<&str>)?;
+    let update_item = MenuItem::with_id(app, "tray_check_update", "查看发布版本...", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "tray_quit", "退出划词助手", true, None::<&str>)?;
 
     *app.state::<AppState>().tray_toggle_item.lock() = Some(toggle_sel_item.clone());
@@ -846,7 +848,6 @@ pub fn run() {
             minimize_window,
             resize_toolbar,
             open_external,
-            save_note,
             open_settings,
             toggle_quick_ask_cmd,
             trigger_selection_action,

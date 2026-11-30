@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Droplet, Minus, Pin, X } from "lucide-react";
 import { api } from "../lib/tauri";
 
-export function WindowHeader({ label, title, pinned, opacity, session, onPinned, onOpacity, onClose, children, onError }: {
+export function WindowHeader({ label, title, pinned, opacity, session, onPinned, onOpacity, onClose, children, onError, className = "" }: {
   label: string; title: ReactNode; pinned: boolean; opacity: number; session: string;
   onPinned: (value: boolean) => void; onOpacity: (value: number) => void; onClose: () => void;
   children?: ReactNode; onError: (message: string) => void;
+  className?: string;
 }) {
   const [showOpacity, setShowOpacity] = useState(false);
   const [platform, setPlatform] = useState("windows");
@@ -22,7 +23,7 @@ export function WindowHeader({ label, title, pinned, opacity, session, onPinned,
     catch (error) { onError(String(error)); }
   };
   return <>
-    <header className="window-header" data-tauri-drag-region>
+    <header className={`window-header ${className}`} data-tauri-drag-region>
       <div className="window-title" data-tauri-drag-region>{title}</div>
       <div className="window-buttons">{children}
         <button className={`cs-icon-button ${pinned ? "is-pinned" : ""}`} aria-pressed={pinned} aria-label={pinned ? "取消置顶" : "置顶"} title={pinned ? "取消置顶" : "置顶"} onClick={() => void togglePin()}><Pin size={13} /></button>

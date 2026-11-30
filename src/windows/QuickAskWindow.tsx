@@ -1,19 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Bot, Check, Copy, Loader2, Plus, Send, Settings, Square } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Copy, Eraser, Gauge, Loader2, MessageSquarePlus, Settings, Square } from "lucide-react";
 import { api, createRequestId, REASONING_EFFORT_OPTIONS, type AiChunkPayload, type AiDonePayload, type AiErrorPayload, type AppSettings, type ChatMessage, type ReasoningEffort } from "../lib/tauri";
 import { normalizeSettings } from "../lib/selection";
 import { MarkdownView } from "../components/MarkdownView";
 import { WindowHeader } from "../components/WindowHeader";
+import { AppIcon } from "../components/AppIcon";
 
 interface Message { id: string; role: "user" | "assistant"; content: string; reasoning?: string }
-const PROMPTS = [
-  { name: "翻译成中文", prompt: "请把以下内容翻译成自然的中文：\n" },
-  { name: "通俗解释", prompt: "请用通俗易懂的方式解释：\n" },
-  { name: "优化表达", prompt: "请优化以下内容的表达：\n" },
-  { name: "提炼要点", prompt: "请提炼以下内容的核心要点：\n" },
-];
-
 export function QuickAskWindow() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -25,6 +19,7 @@ export function QuickAskWindow() {
   const [session, setSession] = useState("");
   const [effort, setEffort] = useState<ReasoningEffort>("medium");
   const [copiedId, setCopiedId] = useState("");
+  const [providerId, setProviderId] = useState("");
   const configRef = useRef<AppSettings | null>(null);
   const request = useRef("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -39,6 +34,7 @@ export function QuickAskWindow() {
     const apply = (value: AppSettings) => {
       const config = normalizeSettings(value); setSettings(config); configRef.current = config;
       setPinned(config.autoPin); setOpacity(config.windowOpacity); setEffort(config.quickAskReasoningEffort);
+      setProviderId((current) => config.providers.some((provider) => provider.id === current) ? current : config.activeProviderId);
     };
     void api.getSettings().then(apply).catch((reason) => setError(String(reason)));
     const open = () => { setSession(createRequestId()); setPinned(configRef.current?.autoPin ?? true); setOpacity(configRef.current?.windowOpacity ?? 100); inputRef.current?.focus(); };
@@ -56,6 +52,10 @@ export function QuickAskWindow() {
     return () => listeners.forEach((listener) => void listener.then((unlisten) => unlisten()));
   }, [reset]);
   useEffect(() => { if (autoScroll.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [messages, error]);
+  useEffect(() => {
+    const element = inputRef.current;
+    if (element) { element.style.height = "0px"; element.style.height = `${Math.min(Math.max(element.scrollHeight, 44), 160)}px`; }
+  }, [input]);
   const stop = () => { const active = request.current; request.current = ""; setStreaming(false); if (active) void api.cancelAi(active).catch((reason) => setError(String(reason))); };
   const close = () => { stop(); void api.hideWindow("quick-ask"); };
   useEffect(() => {
@@ -73,16 +73,24 @@ export function QuickAskWindow() {
     const requestId = createRequestId(); request.current = requestId; autoScroll.current = true;
     setInput(""); setError(""); setStreaming(true);
     setMessages((current) => [...current, { id: `user-${requestId}`, role: "user", content: prompt }, { id: requestId, role: "assistant", content: "", reasoning: "" }]);
-    try { await api.runQuickAskAi(requestId, history, effort); }
+    try { await api.runQuickAskAi(requestId, history, effort, providerId); }
     catch (reason) { if (request.current === requestId) { setStreaming(false); setError(String(reason)); } }
   };
-  return <div className="window-frame" style={{ opacity: opacity / 100 }}>
-    <WindowHeader label="quick-ask" title={<><Bot size={14} /><span>快捷问答</span></>} pinned={pinned} opacity={opacity} session={session} onPinned={setPinned} onOpacity={setOpacity} onClose={close} onError={setError}>
-      <button className="cs-icon-button" aria-label="新对话" title="新对话 (Ctrl+N)" onClick={reset}><Plus size={14} /></button><button className="cs-icon-button" aria-label="打开设置" title="设置" onClick={() => void api.openSettings()}><Settings size={13} /></button>
+  const provider = settings?.providers.find((item) => item.id === providerId);
+  const modelName = provider ? `${provider.name}: ${provider.model}` : "加载模型…";
+  return <div className="window-frame quick-ask-frame" style={{ opacity: opacity / 100 }}>
+    <WindowHeader label="quick-ask" className="quick-ask-header" title={<>
+      <div className="chat-assistant-badge"><AppIcon size={20} /><span>快捷问答</span></div>
+      <label className="chat-model-select" title={modelName}>
+        <select aria-label="当前模型" value={providerId} disabled={streaming || !settings} onChange={(event) => setProviderId(event.target.value)}>
+          {settings?.providers.map((item) => <option key={item.id} value={item.id}>{item.name}: {item.model}</option>)}
+        </select><ChevronDown size={13} />
+      </label>
+    </>} pinned={pinned} opacity={opacity} session={session} onPinned={setPinned} onOpacity={setOpacity} onClose={close} onError={setError}>
+      <button className="cs-icon-button" aria-label="打开设置" title="设置" onClick={() => void api.openSettings().catch((reason) => setError(String(reason)))}><Settings size={14} /></button>
     </WindowHeader>
-    <div className="window-config"><span className="model-name" title={settings?.model}>{settings?.model}</span><select aria-label="问答思考强度" className="cs-select" value={effort} onChange={(event) => setEffort(event.target.value as ReasoningEffort)}>{REASONING_EFFORT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.short}</option>)}</select></div>
-    <div ref={scrollRef} className="window-content" onScroll={() => { const element = scrollRef.current; if (element) autoScroll.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32; }}>
-      {!messages.length && <div className="chat-empty"><Bot size={28} /><span>有什么可以帮你？</span><p>Enter 发送 · Shift+Enter 换行</p><div className="chat-prompts">{PROMPTS.map((item) => <button className="cs-button" key={item.name} onClick={() => { setInput(item.prompt); inputRef.current?.focus(); }}>{item.name}</button>)}</div></div>}
+    <div ref={scrollRef} className="window-content quick-ask-content" onScroll={() => { const element = scrollRef.current; if (element) autoScroll.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32; }}>
+      {!messages.length && !error && <div className="chat-empty quick-ask-empty"><AppIcon size={44} /><span>今天想聊点什么？</span></div>}
       {messages.map((message, index) => <div className="chat-message" data-role={message.role} key={message.id}>
         {message.role === "user" ? message.content : <>
           {settings?.showReasoning && message.reasoning && <details className="reasoning-block"><summary>思考过程</summary><p className="whitespace-pre-wrap mt-2">{message.reasoning}</p></details>}
@@ -92,9 +100,14 @@ export function QuickAskWindow() {
       </div>)}
       {error && <div role="alert" className="cs-error break-words text-[13px]">{error}<button className="cs-link block mt-2" onClick={() => void api.openSettings()}>打开设置</button></div>}
     </div>
-    <form className="window-followup" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-      <textarea ref={inputRef} aria-label="输入问题" rows={2} value={input} placeholder="输入消息…" onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
-      {streaming ? <button type="button" className="cs-icon-button" aria-label="停止生成" onClick={stop}><Square size={14} /></button> : <button type="submit" className="cs-icon-button" aria-label="发送消息" disabled={!input.trim()}><Send size={16} /></button>}
+    <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+      <textarea ref={inputRef} aria-label="输入问题" title="Enter 发送 · Shift+Enter 换行" rows={1} value={input} placeholder="输入消息…" onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
+      <div className="chat-composer-toolbar">
+        <div className="chat-composer-actions"><button type="button" className="cs-icon-button" aria-label="新对话" title="新对话 (Ctrl+N)" onClick={reset}><MessageSquarePlus size={17} /></button><button type="button" className="cs-icon-button" aria-label="清空输入" title="清空输入" disabled={!input} onClick={() => { setInput(""); inputRef.current?.focus(); }}><Eraser size={17} /></button></div>
+        <div className="chat-composer-actions"><label className="chat-effort-select" title="思考强度"><Gauge size={15} /><select aria-label="问答思考强度" value={effort} disabled={streaming} onChange={(event) => setEffort(event.target.value as ReasoningEffort)}>{REASONING_EFFORT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.short}</option>)}</select><ChevronDown size={12} /></label>
+          {streaming ? <button type="button" className="chat-send" aria-label="停止生成" title="停止生成 (Esc)" onClick={stop}><Square size={13} fill="currentColor" /></button> : <button type="submit" className="chat-send" aria-label="发送消息" title="发送消息 (Enter)" disabled={!input.trim() || !settings}><ArrowUp size={18} /></button>}
+        </div>
+      </div>
     </form>
   </div>;
 }

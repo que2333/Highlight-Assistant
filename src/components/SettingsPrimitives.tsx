@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { CircleHelp, X } from "lucide-react";
 
 export function Switch({ checked, onChange, label, disabled = false }: {
@@ -30,10 +31,40 @@ export function SettingRow({ title, description, children }: {
 
 export function Help({ text }: { text: string }) {
   const tooltipId = useId();
-  return <span className="cs-help" tabIndex={0} aria-label={text}>
-    <CircleHelp size={14} aria-describedby={tooltipId} />
-    <span className="cs-tooltip" role="tooltip" id={tooltipId}>{text}</span>
-  </span>;
+  const anchor = useRef<HTMLSpanElement>(null);
+  const tooltip = useRef<HTMLSpanElement>(null);
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const element = tooltip.current;
+    if (!element) return;
+    element.showPopover?.();
+    const place = () => {
+      if (!anchor.current) return;
+      const target = anchor.current.getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      const left = Math.max(8, Math.min(target.left + target.width / 2 - box.width / 2, window.innerWidth - box.width - 8));
+      const above = target.top - box.height - 8;
+      const top = above >= 8 ? above : Math.min(target.bottom + 8, window.innerHeight - box.height - 8);
+      setPosition({ left, top: Math.max(8, top) });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      element.hidePopover?.();
+    };
+  }, [open, text]);
+  const close = () => { setOpen(false); setPosition(null); };
+  return <><span ref={anchor} className="cs-help" tabIndex={0} aria-label={text} aria-describedby={open ? tooltipId : undefined}
+    onPointerEnter={() => setOpen(true)} onPointerLeave={() => { if (document.activeElement !== anchor.current) close(); }}
+    onFocus={() => setOpen(true)} onBlur={close} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}>
+    <CircleHelp size={14} />
+  </span>{open && createPortal(<span ref={tooltip} popover="manual" className="cs-tooltip" role="tooltip" id={tooltipId}
+    style={{ left: position?.left ?? 0, top: position?.top ?? 0, visibility: position ? "visible" : "hidden" }}>{text}</span>, document.body)}</>;
 }
 
 export function Modal({ title, children, onClose, footer, wide = false }: {

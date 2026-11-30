@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowRight, Check, ChevronDown, CircleX, Copy, Globe2, Loader2, NotebookPen, RotateCw, Settings2, Sparkles, Square, Volume2, VolumeX } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, CircleX, Copy, Globe2, Loader2, RotateCw, Settings2, Sparkles, Square } from "lucide-react";
 import { api, createRequestId, type ActionOpenPayload, type AiChunkPayload, type AiDonePayload, type AiErrorPayload, type AppSettings, type ReasoningEffort } from "../lib/tauri";
 import { getActions, normalizeSettings } from "../lib/selection";
 import { MarkdownView } from "../components/MarkdownView";
@@ -22,8 +22,6 @@ export function ActionWindow() {
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
-  const [speaking, setSpeaking] = useState(false);
-  const [noteStatus, setNoteStatus] = useState("");
   const [footerVisible, setFooterVisible] = useState(true);
   const [session, setSession] = useState("");
   const request = useRef("");
@@ -53,8 +51,7 @@ export function ActionWindow() {
       listen<AppSettings>("settings:updated", (event) => apply(event.payload)),
       listen<ActionOpenPayload>("action:open", (event) => {
         const config = settingsRef.current;
-        setPinned(config?.autoPin ?? true); setOpacity(config?.windowOpacity ?? 100); setSession(createRequestId()); setShowOriginal(false); setNoteStatus("");
-        window.speechSynthesis?.cancel(); setSpeaking(false);
+        setPinned(config?.autoPin ?? true); setOpacity(config?.windowOpacity ?? 100); setSession(createRequestId()); setShowOriginal(false);
         void startRun(event.payload.action, event.payload.text, event.payload.targetLang, event.payload.reasoningEffort);
       }),
       listen<AiChunkPayload>("ai:chunk", ({ payload }) => {
@@ -70,7 +67,7 @@ export function ActionWindow() {
   useEffect(() => { if (autoScroll.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [turns, error]);
   const latest = [...turns].reverse().find((turn) => turn.role === "assistant");
   const stop = async () => { const active = request.current; request.current = ""; setStreaming(false); if (active) await api.cancelAi(active).catch((reason) => setError(String(reason))); };
-  const close = () => { void stop(); window.speechSynthesis?.cancel(); void api.hideWindow("action"); };
+  const close = () => { void stop(); void api.hideWindow("action"); };
   const copy = async () => {
     if (!latest?.content || streaming) return;
     try { await api.copyText(latest.content); setCopied(true); setTimeout(() => setCopied(false), 1400); }
@@ -85,15 +82,6 @@ export function ActionWindow() {
     };
     window.addEventListener("keydown", keydown); return () => window.removeEventListener("keydown", keydown);
   }, [streaming, action, source, targetLang, effort, latest?.content, startRun]);
-  const readAloud = () => {
-    if (!latest?.content) return;
-    if (!window.speechSynthesis) { setError("当前系统没有可用的朗读服务。"); return; }
-    if (speaking) { window.speechSynthesis.cancel(); setSpeaking(false); return; }
-    const utterance = new SpeechSynthesisUtterance(latest.content.replace(/[#*_`]/g, ""));
-    utterance.onend = () => setSpeaking(false);
-    utterance.onerror = () => { setSpeaking(false); setError("朗读失败，请检查系统语音服务。"); };
-    setSpeaking(true); window.speechSynthesis.speak(utterance);
-  };
   const selectionAction = settings ? getActions(settings).find((item) => item.id === action) : undefined;
   const Icon = selectionAction?.icon ?? Sparkles;
   const revealFooter = () => { setFooterVisible(true); if (footerTimer.current) clearTimeout(footerTimer.current); footerTimer.current = setTimeout(() => setFooterVisible(false), 3000); };
@@ -108,13 +96,11 @@ export function ActionWindow() {
         {turn.role === "user" ? turn.content : turn.content ? <MarkdownView content={turn.content} streaming={streaming && index === turns.length - 1} /> : streaming && index === turns.length - 1 ? <div className="window-loading"><Loader2 size={14} className="animate-spin" />{turn.reasoning ? "思考中…" : "正在连接模型…"}</div> : null}
       </div>)}
       {error && <div role="alert" className="cs-error text-[13px] break-words"><p>{error}</p><div className="cs-input-row mt-2"><button className="cs-link" onClick={() => void startRun(action, source, targetLang, effort)}>重试</button><button className="cs-link" onClick={() => void api.openSettings()}>打开设置</button></div></div>}
-      {noteStatus && <p className="cs-field-hint break-all" role="status">{noteStatus}</p>}
     </div>
     <div className="window-footer" style={{ opacity: footerVisible ? 1 : 0 }} onMouseEnter={revealFooter}>
       <button onClick={() => { if (streaming) void stop(); else close(); }}>{streaming ? <Square size={12} /> : <CircleX size={14} />}<span>Esc {streaming ? "停止" : "关闭"}</span></button>
       <button disabled={!source} onClick={() => void startRun(action, source, targetLang, effort)}><RotateCw size={14} /><span>R 重新生成</span></button>
       <button disabled={!latest?.content || streaming} onClick={() => void copy()}>{copied ? <Check size={14} /> : <Copy size={14} />}<span>{copied ? "已复制" : "C 复制"}</span></button>
-      {!streaming && latest?.content && <><button aria-label={speaking ? "停止朗读" : "朗读结果"} title={speaking ? "停止朗读" : "朗读"} onClick={readAloud}>{speaking ? <VolumeX size={14} /> : <Volume2 size={14} />}</button><button aria-label="保存为笔记" title="保存为 Markdown 笔记" onClick={() => void api.saveNote(source, latest.content).then((path) => setNoteStatus(`已保存至 ${path}`)).catch((reason) => setError(String(reason)))}><NotebookPen size={14} /></button></>}
     </div>
   </div>;
 }
