@@ -8,7 +8,7 @@ export function SelectionToolbar({ actions, compact, onAction, draggable = false
   const [active, setActive] = useState<string | null>(null);
   return <div className="selection-toolbar" data-ui="selection.toolbar">
     <div className="selection-toolbar-logo" data-tauri-drag-region={draggable || undefined}>
-      <Sparkles size={18} aria-hidden="true" />
+      <Sparkles size={22} aria-hidden="true" style={{ pointerEvents: "none" }} />
     </div>
     {actions.map((action) => {
       const Icon = action.id === "copy" && copied ? Check : action.icon;

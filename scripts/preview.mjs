@@ -91,7 +91,7 @@ const server = await createServer({
     resolveId: (source) => source === "/__preview.js" ? "\0preview" : undefined,
     load: (id) => id === "\0preview" ? previewModule : undefined,
   }],
-  server: { host: "127.0.0.1", port: 1420, strictPort: true },
+  server: { host: "127.0.0.1", port: Number(process.env.PORT || 1420), strictPort: true },
 });
 await server.listen();
 server.printUrls();

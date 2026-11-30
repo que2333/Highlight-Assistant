@@ -12,6 +12,13 @@ import { SelectionToolbar } from "../components/SelectionToolbar";
 
 type Dialog = "providers" | "filter" | "action" | "search" | "reset" | "quick-shortcut" | "selection-shortcut" | "models" | null;
 
+function OpacityControl({ value, onCommit }: { value: number; onCommit: (value: number) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => { if (draft !== value) onCommit(draft); };
+  return <><output className="opacity-value">{draft}%</output><input className="cs-range" aria-label="功能窗口透明度" type="range" min={20} max={100} value={draft} onChange={(event) => setDraft(Number(event.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} /></>;
+}
+
 export function SettingsWindow() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const current = useRef<AppSettings | null>(null);
@@ -141,7 +148,7 @@ export function SettingsWindow() {
       <SettingRow title="记住窗口大小" description="保留上次调整的功能窗口大小；关闭后每次打开恢复默认大小。"><Switch label="记住窗口大小" checked={settings.rememberWindowSize} onChange={(value) => void commit({ rememberWindowSize: value })} /></SettingRow>
       <SettingRow title="自动关闭" description="窗口失去焦点后自动隐藏；已置顶的窗口不受影响。"><Switch label="自动关闭" checked={settings.autoClose} onChange={(value) => void commit({ autoClose: value })} /></SettingRow>
       <SettingRow title="自动置顶" description="新打开的功能窗口自动置顶。"><Switch label="自动置顶" checked={settings.autoPin} onChange={(value) => void commit({ autoPin: value })} /></SettingRow>
-      <SettingRow title="透明度"><output className="opacity-value">{settings.windowOpacity}%</output><input className="cs-range" aria-label="功能窗口透明度" type="range" min={20} max={100} value={settings.windowOpacity} onChange={(event) => void commit({ windowOpacity: Number(event.target.value) })} /></SettingRow>
+      <SettingRow title="透明度"><OpacityControl value={settings.windowOpacity} onCommit={(value) => void commit({ windowOpacity: value })} /></SettingRow>
     </SettingGroup>
     <SettingGroup title="功能" action={<div className="cs-input-row"><button className="cs-icon-button" aria-label="重置功能" title="重置功能" onClick={() => setDialog("reset")}><RotateCcw size={16} /></button><button className="cs-icon-button" aria-label="添加功能" title="添加功能" onClick={() => { setEditingAction(null); setDialog("action"); }}><Plus size={18} /></button></div>}>
       <SettingRow title="默认模型"><span className="model-name" title={provider?.model}>{provider?.model || "未设置"}</span><button className="cs-icon-button" aria-label="配置默认模型" onClick={() => setDialog("providers")}><ChevronRight size={16} /></button></SettingRow>

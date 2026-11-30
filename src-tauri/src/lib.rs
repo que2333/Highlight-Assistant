@@ -333,6 +333,15 @@ fn open_external_url(url: &str) -> Result<(), String> {
 fn open_external(url: String) -> Result<(), String> { open_external_url(&url) }
 
 #[tauri::command]
+fn save_note(source: String, content: String) -> Result<String, String> {
+    let directory = dirs::document_dir().ok_or("无法定位文档目录")?.join("Highlight-Assistant");
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let path = directory.join(format!("note-{}.md", Uuid::new_v4()));
+    std::fs::write(&path, format!("# 划词笔记\n\n## 原文\n\n{source}\n\n## 结果\n\n{content}\n")).map_err(|error| error.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 fn open_settings(app: AppHandle) {
     show_settings_window(&app);
 }
@@ -686,6 +695,12 @@ pub fn run() {
             // Configure native floating panel behaviors
             if let Some(toolbar) = app.get_webview_window("toolbar") {
                 selection::configure_floating_window(&toolbar, true);
+                let toolbar_app = handle.clone();
+                toolbar.on_window_event(move |event| {
+                    if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
+                        if let Some(window) = toolbar_app.get_webview_window("toolbar") { selection::refresh_toolbar_bounds(&window); }
+                    }
+                });
             }
             if let Some(action) = app.get_webview_window("action") {
                 selection::configure_floating_window(&action, false);
@@ -820,6 +835,7 @@ pub fn run() {
             minimize_window,
             resize_toolbar,
             open_external,
+            save_note,
             open_settings,
             toggle_quick_ask_cmd,
             trigger_selection_action,

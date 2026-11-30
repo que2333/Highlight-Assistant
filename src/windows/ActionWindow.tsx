@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Check, Copy, Loader2, RotateCw, Send, Sparkles, Square } from "lucide-react";
-import { api, createRequestId, REASONING_EFFORT_OPTIONS, type ActionOpenPayload, type AiChunkPayload, type AiDonePayload, type AiErrorPayload, type AppSettings, type ChatMessage, type ReasoningEffort } from "../lib/tauri";
+import { ArrowRight, Check, ChevronDown, CircleX, Copy, Globe2, Loader2, NotebookPen, RotateCw, Settings2, Sparkles, Square, Volume2, VolumeX } from "lucide-react";
+import { api, createRequestId, type ActionOpenPayload, type AiChunkPayload, type AiDonePayload, type AiErrorPayload, type AppSettings, type ReasoningEffort } from "../lib/tauri";
 import { getActions, normalizeSettings } from "../lib/selection";
 import { MarkdownView } from "../components/MarkdownView";
 import { WindowHeader } from "../components/WindowHeader";
@@ -21,7 +21,9 @@ export function ActionWindow() {
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
-  const [input, setInput] = useState("");
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [noteStatus, setNoteStatus] = useState("");
   const [footerVisible, setFooterVisible] = useState(true);
   const [session, setSession] = useState("");
   const request = useRef("");
@@ -51,7 +53,8 @@ export function ActionWindow() {
       listen<AppSettings>("settings:updated", (event) => apply(event.payload)),
       listen<ActionOpenPayload>("action:open", (event) => {
         const config = settingsRef.current;
-        setPinned(config?.autoPin ?? true); setOpacity(config?.windowOpacity ?? 100); setSession(createRequestId()); setInput("");
+        setPinned(config?.autoPin ?? true); setOpacity(config?.windowOpacity ?? 100); setSession(createRequestId()); setShowOriginal(false); setNoteStatus("");
+        window.speechSynthesis?.cancel(); setSpeaking(false);
         void startRun(event.payload.action, event.payload.text, event.payload.targetLang, event.payload.reasoningEffort);
       }),
       listen<AiChunkPayload>("ai:chunk", ({ payload }) => {
@@ -63,12 +66,13 @@ export function ActionWindow() {
     ];
     return () => { listeners.forEach((listener) => void listener.then((unlisten) => unlisten())); if (footerTimer.current) clearTimeout(footerTimer.current); };
   }, [startRun]);
+  useEffect(() => { setFooterVisible(true); footerTimer.current = setTimeout(() => setFooterVisible(false), 3000); return () => { if (footerTimer.current) clearTimeout(footerTimer.current); }; }, [session]);
   useEffect(() => { if (autoScroll.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [turns, error]);
   const latest = [...turns].reverse().find((turn) => turn.role === "assistant");
   const stop = async () => { const active = request.current; request.current = ""; setStreaming(false); if (active) await api.cancelAi(active).catch((reason) => setError(String(reason))); };
-  const close = () => { void stop(); void api.hideWindow("action"); };
+  const close = () => { void stop(); window.speechSynthesis?.cancel(); void api.hideWindow("action"); };
   const copy = async () => {
-    if (!latest?.content) return;
+    if (!latest?.content || streaming) return;
     try { await api.copyText(latest.content); setCopied(true); setTimeout(() => setCopied(false), 1400); }
     catch (reason) { setError(String(reason)); }
   };
@@ -77,42 +81,40 @@ export function ActionWindow() {
       if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement).tagName) || (event.target as HTMLElement).isContentEditable || window.getSelection()?.toString()) return;
       if (event.key === "Escape") { event.preventDefault(); if (streaming) void stop(); else close(); }
       if (event.key.toLowerCase() === "c") { event.preventDefault(); void copy(); }
-      if (event.key.toLowerCase() === "r" && !streaming) { event.preventDefault(); void startRun(action, source, targetLang, effort); }
+      if (event.key.toLowerCase() === "r") { event.preventDefault(); void startRun(action, source, targetLang, effort); }
     };
     window.addEventListener("keydown", keydown); return () => window.removeEventListener("keydown", keydown);
   }, [streaming, action, source, targetLang, effort, latest?.content, startRun]);
-  const followUp = async () => {
-    const question = input.trim(); if (!question || !source || streaming) return;
-    const history: ChatMessage[] = turns.filter((turn) => turn.content.trim()).map((turn) => ({ role: turn.role, content: turn.content }));
-    history.push({ role: "user", content: question });
-    const requestId = createRequestId(); request.current = requestId; autoScroll.current = true;
-    setInput(""); setError(""); setStreaming(true);
-    setTurns((current) => [...current, { id: `user-${requestId}`, role: "user", content: question }, { id: requestId, role: "assistant", content: "", reasoning: "" }]);
-    try { await api.runSelectionAi(requestId, action, source, targetLang, effort, history); }
-    catch (reason) { if (request.current === requestId) { setError(String(reason)); setStreaming(false); } }
+  const readAloud = () => {
+    if (!latest?.content) return;
+    if (!window.speechSynthesis) { setError("当前系统没有可用的朗读服务。"); return; }
+    if (speaking) { window.speechSynthesis.cancel(); setSpeaking(false); return; }
+    const utterance = new SpeechSynthesisUtterance(latest.content.replace(/[#*_`]/g, ""));
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => { setSpeaking(false); setError("朗读失败，请检查系统语音服务。"); };
+    setSpeaking(true); window.speechSynthesis.speak(utterance);
   };
   const selectionAction = settings ? getActions(settings).find((item) => item.id === action) : undefined;
   const Icon = selectionAction?.icon ?? Sparkles;
   const revealFooter = () => { setFooterVisible(true); if (footerTimer.current) clearTimeout(footerTimer.current); footerTimer.current = setTimeout(() => setFooterVisible(false), 3000); };
   return <div className="window-frame" style={{ opacity: opacity / 100 }} onMouseMove={revealFooter} onFocusCapture={revealFooter}>
     <WindowHeader label="action" title={<><Icon size={14} /><span>{selectionAction?.name ?? "翻译"}</span></>} pinned={pinned} opacity={opacity} session={session} onPinned={setPinned} onOpacity={setOpacity} onClose={close} onError={setError} />
-    <div className="window-config">
-      {action === "translate" ? <><span>自动检测语言</span><select aria-label="翻译目标语言" className="cs-select" value={targetLang} onChange={(event) => { setTargetLang(event.target.value); void startRun(action, source, event.target.value, effort); }}><option value="zh-CN">中文（简体）</option><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option><option value="fr">法语</option></select></> : <><span className="model-name">{settings?.model}</span><select aria-label="思考强度" className="cs-select" value={effort} onChange={(event) => setEffort(event.target.value as ReasoningEffort)}>{REASONING_EFFORT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.short}</option>)}</select></>}
-    </div>
-    <div ref={scrollRef} className="window-content" onScroll={() => { const element = scrollRef.current; if (element) autoScroll.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32; }}>
-      {source && <details className="window-source"><summary>选中文本</summary><p className="mt-2">{source}</p></details>}
+    <div ref={scrollRef} className="window-content action-content" onScroll={() => { const element = scrollRef.current; if (element) autoScroll.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32; }}>
+      {action === "translate" && <div className="translation-controls"><span className="detected-language"><Globe2 size={13} />自动检测</span><ArrowRight size={16} className="text-[var(--text-secondary)]" /><select disabled={streaming} aria-label="翻译目标语言" className="cs-select" value={targetLang} onChange={(event) => { setTargetLang(event.target.value); void startRun(action, source, event.target.value, effort); }}><option value="zh-CN">中文（简体）</option><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option><option value="fr">法语</option></select><button className="cs-icon-button" aria-label="翻译设置" title="翻译设置" onClick={() => void api.openSettings()}><Settings2 size={14} /></button><button className="original-toggle" aria-expanded={showOriginal} onClick={() => setShowOriginal(!showOriginal)}>{showOriginal ? "隐藏原文" : "显示原文"}<ChevronDown size={14} style={{ transform: showOriginal ? "rotate(180deg)" : undefined }} /></button></div>}
+      {source && showOriginal && <div className="window-source">{source}<div className="flex justify-end"><button className="cs-icon-button" aria-label="复制原文" onClick={() => void api.copyText(source).catch((reason) => setError(String(reason)))}><Copy size={12} /></button></div></div>}
       {!source && <div className="chat-empty"><Icon size={24} /><p>在其他应用中选中文字，然后选择一项功能。</p></div>}
       {turns.map((turn, index) => <div key={turn.id} className="chat-message" data-role={turn.role}>
         {turn.role === "assistant" && settings?.showReasoning && turn.reasoning && <details className="reasoning-block"><summary>思考过程</summary><p className="whitespace-pre-wrap mt-2">{turn.reasoning}</p></details>}
         {turn.role === "user" ? turn.content : turn.content ? <MarkdownView content={turn.content} streaming={streaming && index === turns.length - 1} /> : streaming && index === turns.length - 1 ? <div className="window-loading"><Loader2 size={14} className="animate-spin" />{turn.reasoning ? "思考中…" : "正在连接模型…"}</div> : null}
       </div>)}
       {error && <div role="alert" className="cs-error text-[13px] break-words"><p>{error}</p><div className="cs-input-row mt-2"><button className="cs-link" onClick={() => void startRun(action, source, targetLang, effort)}>重试</button><button className="cs-link" onClick={() => void api.openSettings()}>打开设置</button></div></div>}
+      {noteStatus && <p className="cs-field-hint break-all" role="status">{noteStatus}</p>}
     </div>
-    <div className="window-footer" style={{ opacity: footerVisible || streaming ? 1 : 0 }} onMouseEnter={revealFooter}>
-      <button disabled={!latest?.content} onClick={() => void copy()}>{copied ? <Check size={12} /> : <Copy size={12} />}{copied ? "已复制" : "复制"}<kbd>C</kbd></button>
-      <button disabled={!source || streaming} onClick={() => void startRun(action, source, targetLang, effort)}><RotateCw size={12} />重新生成<kbd>R</kbd></button>
-      {streaming && <button onClick={() => void stop()}><Square size={11} />停止<kbd>Esc</kbd></button>}
+    <div className="window-footer" style={{ opacity: footerVisible ? 1 : 0 }} onMouseEnter={revealFooter}>
+      <button onClick={() => { if (streaming) void stop(); else close(); }}>{streaming ? <Square size={12} /> : <CircleX size={14} />}<span>Esc {streaming ? "停止" : "关闭"}</span></button>
+      <button disabled={!source} onClick={() => void startRun(action, source, targetLang, effort)}><RotateCw size={14} /><span>R 重新生成</span></button>
+      <button disabled={!latest?.content || streaming} onClick={() => void copy()}>{copied ? <Check size={14} /> : <Copy size={14} />}<span>{copied ? "已复制" : "C 复制"}</span></button>
+      {!streaming && latest?.content && <><button aria-label={speaking ? "停止朗读" : "朗读结果"} title={speaking ? "停止朗读" : "朗读"} onClick={readAloud}>{speaking ? <VolumeX size={14} /> : <Volume2 size={14} />}</button><button aria-label="保存为笔记" title="保存为 Markdown 笔记" onClick={() => void api.saveNote(source, latest.content).then((path) => setNoteStatus(`已保存至 ${path}`)).catch((reason) => setError(String(reason)))}><NotebookPen size={14} /></button></>}
     </div>
-    {source && <form className="window-followup" onSubmit={(event) => { event.preventDefault(); void followUp(); }}><input aria-label="继续追问" value={input} onChange={(event) => setInput(event.target.value)} placeholder="继续追问…" onKeyDown={(event) => { if (event.nativeEvent.isComposing && event.key === "Enter") event.preventDefault(); }} /><button type="submit" className="cs-icon-button" disabled={!input.trim() || streaming} aria-label="发送追问"><Send size={15} /></button></form>}
   </div>;
 }

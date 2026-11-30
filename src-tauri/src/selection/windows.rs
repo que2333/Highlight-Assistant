@@ -160,6 +160,7 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
 
         match msg {
             WM_LBUTTONDOWN => {
+                CTRL_ALONE.store(false, Ordering::SeqCst);
                 GESTURE.mouse_down = true;
                 GESTURE.down_x = x;
                 GESTURE.down_y = y;

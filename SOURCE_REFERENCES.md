@@ -25,7 +25,7 @@
 
 本项目继续使用 Tauri 与现有模型接口，并非把 Cherry Studio 的 Electron、数据库或 Agent 运行时整体移植。
 应用名称、图标保留「划词助手」。Cherry 主窗口的引用目标在这里对应快捷问答；「问 AI」仍是本项目对话功能，不冒充 Cherry Agent。
-Cherry 的 Agent 工作区、内置笔记系统与朗读服务尚未迁移，因此不能宣称整个 Cherry Studio 的所有交互或功能已完全一致。
+朗读按钮使用系统 Web Speech 服务；笔记保存为「文档/Highlight-Assistant」中的 Markdown 文件。Cherry 的 Agent 工作区和内置笔记数据库尚未迁移，因此不能宣称整个 Cherry Studio 的所有交互或功能已完全一致。
 
 `npm run dev:preview` 仅用于浏览器界面预览，演示 AI 结果固定，不读取真实模型凭证、不启动系统取词。
 `npm run tauri:dev` 才运行真实桌面能力。两种入口相互独立，预览模拟器不会进入正式构建。

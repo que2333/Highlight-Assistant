@@ -132,6 +132,7 @@ export const api = {
   resizeToolbar: (width: number, height: number) => invoke<void>("resize_toolbar", { width, height }),
   openSettings: () => invoke<void>("open_settings"),
   openExternal: (url: string) => invoke<void>("open_external", { url }),
+  saveNote: (source: string, content: string) => invoke<string>("save_note", { source, content }),
   toggleQuickAsk: () => invoke<void>("toggle_quick_ask_cmd"),
   triggerSelectionAction: (action: string, text: string) =>
     invoke<void>("trigger_selection_action", { action, text }),

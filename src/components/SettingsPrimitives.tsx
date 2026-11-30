@@ -45,6 +45,7 @@ export function Modal({ title, children, onClose, footer, wide = false }: {
     const dialog = dialogRef.current;
     const previousFocus = document.activeElement as HTMLElement | null;
     dialog?.showModal();
+    dialog?.querySelector<HTMLElement>("[autofocus]")?.focus();
     return () => { dialog?.close(); previousFocus?.focus(); };
   }, []);
   return <dialog ref={dialogRef} className={`cs-dialog ${wide ? "cs-dialog-wide" : ""}`}

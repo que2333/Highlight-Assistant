@@ -174,11 +174,11 @@ pub fn is_app_filtered(app_id: &str) -> bool {
     }
     if let Some(rt) = RUNTIME.get() {
         let matches = |entry: &String| lower == *entry || lower.ends_with(entry);
-        match rt.filter_mode.read().as_str() {
+        return match rt.filter_mode.read().as_str() {
             "blacklist" => rt.blacklist.read().iter().any(matches),
             "whitelist" => !rt.whitelist.read().iter().any(matches),
             _ => false,
-        }
+        };
     }
     false
 }
