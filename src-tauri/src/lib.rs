@@ -825,6 +825,9 @@ pub fn run() {
             if initial_settings.api_key.trim().is_empty() || handle.state::<AppState>().startup_warning.lock().is_some() || std::env::args().any(|argument| argument == "--settings") {
                 show_settings_window(&handle);
             }
+            if std::env::args().any(|argument| argument == "--quick-ask") {
+                toggle_quick_ask_window(&handle, None);
+            }
 
             Ok(())
         })

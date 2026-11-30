@@ -82,9 +82,10 @@ export function QuickAskWindow() {
     <WindowHeader label="quick-ask" className="quick-ask-header" title={<>
       <div className="chat-assistant-badge"><AppIcon size={20} /><span>快捷问答</span></div>
       <label className="chat-model-select" title={modelName}>
+        <span>{modelName}</span><ChevronDown size={13} />
         <select aria-label="当前模型" value={providerId} disabled={streaming || !settings} onChange={(event) => setProviderId(event.target.value)}>
           {settings?.providers.map((item) => <option key={item.id} value={item.id}>{item.name}: {item.model}</option>)}
-        </select><ChevronDown size={13} />
+        </select>
       </label>
     </>} pinned={pinned} opacity={opacity} session={session} onPinned={setPinned} onOpacity={setOpacity} onClose={close} onError={setError}>
       <button className="cs-icon-button" aria-label="打开设置" title="设置" onClick={() => void api.openSettings().catch((reason) => setError(String(reason)))}><Settings size={14} /></button>
