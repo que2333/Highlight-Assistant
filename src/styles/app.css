@@ -235,6 +235,7 @@ h1, h2, p { margin: 0; }
 .chat-composer .cs-icon-button { width: 28px; height: 28px; }
 .cs-popover { z-index: 80; box-sizing: border-box; width: 288px; max-width: calc(100vw - 16px); max-height: var(--radix-popover-content-available-height); overflow-y: auto; border: 0.5px solid var(--border-color); border-radius: 8px; padding: 12px; background: var(--surface-elevated); color: var(--text-primary); font-family: var(--font-family); font-size: 12px; line-height: 1.5; box-shadow: 0 16px 32px -8px #0003; outline: none; -webkit-app-region: no-drag; transform-origin: var(--radix-popover-content-transform-origin); }
 .cs-popover[data-state="open"] { animation: cs-popover-enter 130ms ease-out; }
+.reasoning-popover { overflow: visible; }
 @keyframes cs-popover-enter { from { opacity: 0; transform: translateY(3px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .reasoning-trigger { display: inline-flex; align-items: center; justify-content: center; height: 28px; gap: 4px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
 .reasoning-trigger:hover, .reasoning-trigger[data-state="open"] { background: var(--surface-subtle); color: var(--text-primary); }
