@@ -394,7 +394,7 @@ fn run_quick_ask_ai(
     let mut full_messages = Vec::with_capacity(messages.len() + 1);
     full_messages.push(ChatMessage {
         role: "system".to_string(),
-        content: "你是 LiteAsk 桌面弹窗助手。请用清晰、准确、高效的中文（或用户提问所用语言）直接回答问题，善用简洁的 Markdown 列表和代码块。".to_string(),
+        content: "你是划词助手。请用清晰、准确、高效的中文（或用户提问所用语言）直接回答问题，善用简洁的 Markdown 列表和代码块。".to_string(),
     });
     full_messages.extend(messages);
 
@@ -487,7 +487,7 @@ fn setup_tray(app: &AppHandle, initial_selection_enabled: bool) -> tauri::Result
     )?;
     let settings_item = MenuItem::with_id(app, "tray_settings", "偏好设置...", true, None::<&str>)?;
     let update_item = MenuItem::with_id(app, "tray_check_update", "检查更新...", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "tray_quit", "退出 LiteAsk", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "tray_quit", "退出划词助手", true, None::<&str>)?;
 
     *app.state::<AppState>().tray_toggle_item.lock() = Some(toggle_sel_item.clone());
 
@@ -498,7 +498,7 @@ fn setup_tray(app: &AppHandle, initial_selection_enabled: bool) -> tauri::Result
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
-        .tooltip("LiteAsk — 轻量划词与桌面 AI 助手")
+        .tooltip("划词助手 — 轻量划词与桌面 AI 助手")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "tray_quick_ask" => toggle_quick_ask_window(app, None),
@@ -643,7 +643,7 @@ pub fn run() {
 
             // Register global shortcut for Quick Ask
             if let Err(err) = register_shortcut(&handle, &initial_shortcut) {
-                eprintln!("[LiteAsk] {err}");
+                eprintln!("[划词助手] {err}");
             }
 
             // Initialize cross-platform selection monitor
@@ -702,7 +702,7 @@ pub fn run() {
             cancel_ai,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building LiteAsk")
+        .expect("error while building 划词助手")
         .run(|app_handle, event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {

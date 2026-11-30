@@ -284,7 +284,7 @@ export function SettingsWindow() {
           }
         } else if (event.event === "Finished") {
           setDownloadProgress(100);
-          setUpdateStatusText("下载完成，正在安装并重启 LiteAsk...");
+          setUpdateStatusText("下载完成，正在安装并重启划词助手...");
         }
       });
       await relaunch();
@@ -500,7 +500,7 @@ export function SettingsWindow() {
     } else {
       setStatusBanner({
         type: "err",
-        text: "仍未检测到辅助功能权限。如刚升级过版本，请点击「重置旧记录」或在系统设置里先点「-」删除旧 LiteAsk 后再点「+」重新添加。",
+        text: "仍未检测到辅助功能权限。如刚升级过版本，请点击「重置旧记录」或在系统设置里先点「-」删除旧的划词助手后再点「+」重新添加。",
       });
     }
   };
@@ -512,7 +512,7 @@ export function SettingsWindow() {
       setAxTrusted(false);
       setStatusBanner({
         type: "ok",
-        text: "已清除旧版本辅助功能记录并打开系统设置，请在列表中重新勾选或点击「+」添加 LiteAsk。",
+        text: "已清除旧版本辅助功能记录并打开系统设置，请在列表中重新勾选或点击「+」添加划词助手。",
       });
     } catch (err) {
       setStatusBanner({ type: "err", text: String(err) });
@@ -647,7 +647,7 @@ export function SettingsWindow() {
               <Sparkles className="w-4 h-4" />
             </div>
             <div>
-              <h1 className="text-[15px] font-semibold leading-tight">LiteAsk 偏好设置</h1>
+              <h1 className="text-[15px] font-semibold leading-tight">划词助手 偏好设置</h1>
               <p className="text-[12px] text-[var(--text-muted)]">
                 轻量跨平台划词翻译 / 解释 & 桌面弹窗助手
               </p>
@@ -802,7 +802,7 @@ export function SettingsWindow() {
                 <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
                   {axTrusted
                     ? "系统级划词监听已授权。"
-                    : "划词检测需要在「系统设置 → 隐私与安全性 → 辅助功能」中授权 LiteAsk。若更新版本后原开关失效，请点击右侧「重置旧记录」清除旧签名缓存后重新勾选（无需重启）。"}
+                    : "划词检测需要在「系统设置 → 隐私与安全性 → 辅助功能」中授权划词助手。若更新版本后原开关失效，请点击右侧「重置旧记录」清除旧签名缓存后重新勾选（无需重启）。"}
                 </p>
               </div>
             </div>
@@ -1255,10 +1255,10 @@ export function SettingsWindow() {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="text-[13px] font-medium">
-                  LiteAsk v{appVersion}
+                  划词助手 v{appVersion}
                 </div>
                 <div className="text-[11.5px] text-[var(--text-muted)]">
-                  更新源：GitHub Releases（DancingLi/LiteAsk）· 支持启动静默检查与一键热更新
+                  更新源：GitHub Releases（que2333/Highlight-Assistant）· 支持启动静默检查与一键热更新
                 </div>
               </div>
               <button
@@ -1348,7 +1348,7 @@ export function SettingsWindow() {
       {/* Footer Save Bar */}
       <div className="px-5 py-3 border-t border-[var(--border-color)] bg-[var(--surface-elevated)] flex items-center justify-between shrink-0">
         <span className="text-[11.5px] text-[var(--text-muted)]">
-          LiteAsk v{appVersion} · {activeProvider.name} / {activeProvider.model || "未设模型"}
+          划词助手 v{appVersion} · {activeProvider.name} / {activeProvider.model || "未设模型"}
         </span>
         <button
           type="button"

@@ -73,7 +73,7 @@ impl AiManager {
         let system_prompt = match action {
             "translate" => build_translate_system_prompt(target_lang),
             "explain" => build_explain_system_prompt(),
-            _ => "你是 LiteAsk 桌面智能助手。请用清晰、简洁、准确的中文回答用户的问题。".to_string(),
+            _ => "你是划词助手。请用清晰、简洁、准确的中文回答用户的问题。".to_string(),
         };
 
         let mut msgs = vec![ChatMessage {

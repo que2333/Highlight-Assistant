@@ -1,4 +1,4 @@
-# LiteAsk
+# 划词助手
 
 轻量级跨平台（**macOS & Windows**）划词翻译 / 解释 & 全局快捷键桌面 AI 弹窗助手，基于 **Tauri v2 + Rust 原生划词 Hook** 构建，告别 Electron 的大体积与高内存占用（安装包仅 ~3.8 MB）。
 
@@ -22,7 +22,7 @@
 5. **内置 GitHub Releases 自动更新**
    - 基于 Tauri v2 Updater 签名校验机制，启动自动静默检查更新，也可在设置页或托盘菜单点击「检查更新」一键下载并重启升级。
 
-划词应用筛选默认名单参考 Cherry Studio 的选择助手预设，并按 LiteAsk 的设置模型重新实现；来源项目：[Cherry Studio](https://github.com/CherryHQ/cherry-studio)。
+本项目基于 [LiteAsk](https://github.com/DancingLi/LiteAsk) 开发。划词应用筛选默认名单参考 [Cherry Studio](https://github.com/CherryHQ/cherry-studio) 的选择助手预设，并按本项目的设置模型重新实现。
 
 ## 本地开发与发版
 

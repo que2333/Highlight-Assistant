@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for all LiteAsk windows",
+  "description": "划词助手各窗口的默认权限",
   "windows": ["toolbar", "action", "quick-ask", "settings"],
   "permissions": [
     "core:default",
