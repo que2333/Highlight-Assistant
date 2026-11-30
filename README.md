@@ -44,7 +44,9 @@ npm run tauri:build    # 打包正式版
 
 ### 在 GitHub 生成 Windows exe
 
-在 Actions 中手动运行 `Build Windows exe` 工作流。完成后，`Highlight-Assistant-Windows-release` 产物包含 Release 模式的独立 `liteask.exe` 和 NSIS `*-setup.exe` 安装包。该流程只生成可下载的构建产物，不创建 GitHub Release；使用单独的构建配置关闭更新签名产物生成，不要求配置更新签名密钥，也不修改应用的常规配置。
+在 Actions 中手动运行 `Build Windows exe` 工作流。完成后，`Highlight-Assistant-Windows-release` 产物包含 Release 模式的独立 `划词助手.exe` 和 NSIS `划词助手_0.2.3_x64-setup.exe` 安装包；安装后的主程序也命名为 `划词助手.exe`。该流程只生成可下载的构建产物，不创建 GitHub Release；使用单独的构建配置关闭更新签名产物生成，不要求配置更新签名密钥，也不修改应用的常规配置。
+
+Windows 安装版和独立程序共用 `%APPDATA%\LiteAsk\settings.json` 中的本机配置，沿用旧目录以保留已有设置；覆盖安装不会清空供应商和快捷键，配置文件不会随安装包分发。没有配置时，首次启动还会尝试读取本机 OpenCode Go 已有凭据。
 
 ### 重新生成图标
 

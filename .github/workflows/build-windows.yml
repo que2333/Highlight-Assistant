@@ -28,5 +28,5 @@ jobs:
           name: Highlight-Assistant-Windows-release
           if-no-files-found: error
           path: |
-            src-tauri/target/release/liteask.exe
+            src-tauri/target/release/划词助手.exe
             src-tauri/target/release/bundle/nsis/*-setup.exe
