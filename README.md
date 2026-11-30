@@ -9,7 +9,7 @@
    - 支持解释、翻译、总结、搜索、复制、引用、优化、问 AI，以及自定义提示词；可拖动排序、启用和禁用。
    - 偏好设置页顶部与系统托盘菜单均支持**一键即时开启/关闭划词悬浮条显示**。
    - **双通道原生取词（借鉴 CherryStudio 方案）**：
-     - **macOS**：`CGEventTap` 监听 + `AXUIElement` 辅助功能优先零剪贴板取词 + 剪贴板完整备份/还原兜底（完美支持 Chrome / Electron / PDF）。
+     - **macOS**：`CGEventTap` 监听 + `AXUIElement` 辅助功能优先零剪贴板取词 + 剪贴板备份/还原兜底；部分应用可能限制选区读取。
      - **Windows**：`WH_MOUSE_LL` 监听 + `IUIAutomation TextPattern` 优先取词 + `Ctrl+C` 剪贴板备份/还原兜底 + `WS_EX_NOACTIVATE` 不抢焦点浮窗。
    - 设置页按「工具栏 / 功能窗口 / 功能 / 高级」分类，按 Cherry Studio 源码对照字体、颜色、尺寸和控件交互。设置自动保存。
    - 支持窗口跟随位置、记住大小、自动关闭、自动置顶、透明度，以及应用白名单 / 黑名单。
@@ -18,15 +18,18 @@
    - 支持**添加自定义 OpenAI 兼容供应商**（名称、Base URL、API Key、模型 ID），支持拉取模型列表与连接测试；可单独指定翻译模型。
 3. **按场景自定义模型思考强度（Reasoning Effort）**
    - **划词翻译**：默认关闭思考（`none`），直出译文、极速响应。
-   - **划词解释** & **桌面弹窗助手**：可在设置页按场景自由配置思考强度（`关闭 / 极简 / 低 / 中 / 高 / 最高 / 默认`），浮窗顶部也支持随时临时切换。
-4. **全局快捷键桌面弹窗助手（豆包 / Spotlight 风格）**
+   - **划词解释** & **桌面弹窗助手**：可在设置页按场景自由配置思考强度（`关闭 / 极简 / 低 / 中 / 高 / 最高 / 默认`），快捷问答输入框底部也可临时切换。是否支持由模型服务决定。
+4. **全局快捷键桌面弹窗助手（Cherry 风格）**
    - 默认快捷键 `Option+Space`（macOS）/ `Alt+Space`（Windows），可在设置中自定义录制，支持多轮追问与 Markdown 渲染。
-5. **内置 GitHub Releases 自动更新**
-   - 基于 Tauri v2 Updater 签名校验机制，可在设置页或托盘菜单检查更新。发布与签名配置完成后才能使用在线升级。
+   - 顶部可选择已配置模型；底部提供新对话、清空输入、思考强度、发送和停止。对话只在当前进程中保留。
+   - 应用、托盘、悬浮工具栏、问 AI 与快捷问答使用统一的蓝紫色图标。
+5. **GitHub Releases 发布入口**
+   - 设置页或托盘菜单的「查看发布版本」打开 GitHub Releases，当前 UI 不提供应用内自动下载安装更新。
 
 本项目基于 [LiteAsk](https://github.com/DancingLi/LiteAsk) 开发。划词应用筛选默认名单参考 [Cherry Studio](https://github.com/CherryHQ/cherry-studio) 的选择助手预设，并按本项目的设置模型重新实现。
 
 界面参考版本、对应源码与独立应用的差异见 [SOURCE_REFERENCES.md](SOURCE_REFERENCES.md)。
+实际功能与限制见 [FEATURE_SUPPORT.md](FEATURE_SUPPORT.md)。不提供朗读、MCP、知识库、笔记引用、附件或语音输入等未接入的功能入口。
 
 ## 本地开发与发版
 
@@ -39,10 +42,10 @@ npm run tauri:build    # 打包正式版
 
 桌面开发需要 Rust 1.90 或更新版本；Windows 还需 MSVC C++ 工具、Windows SDK 和 WebView2。GitHub Actions 的 Check desktop app 会运行双平台构建与单元测试，并在通过后提供 Windows 预览程序。
 
-### 发布新版本（自动触发 macOS + Windows 双端构建与热更新）
+### 发布新版本（macOS + Windows 双端构建）
 1. 同步更新 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 的 `version`。
 2. 推送版本 Tag：
    ```bash
    git tag v0.2.1 && git push origin v0.2.1
    ```
-3. GitHub Actions 将自动编译、签名并发布 macOS（Apple Silicon + Intel）和 Windows 安装包及 `latest.json`，所有已安装客户端即可一键自动更新。
+3. 发版工作流会构建 macOS（Apple Silicon + Intel）和 Windows 安装包；签名产物需要预先配置工作流使用的签名密钥。用户通过发布页面下载并安装版本，当前界面没有自动升级入口。
