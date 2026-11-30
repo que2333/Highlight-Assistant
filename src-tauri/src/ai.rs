@@ -73,6 +73,8 @@ impl AiManager {
         let system_prompt = match action {
             "translate" => build_translate_system_prompt(target_lang),
             "explain" => build_explain_system_prompt(),
+            "summarize" => "总结用户提供的内容，提炼核心观点和重要细节，使用简洁的 Markdown 要点，不补充原文没有的信息。跟随原文语言。".to_string(),
+            "polish" => "优化用户提供文本的表达和可读性，保留原意、事实和原文语言。直接输出优化后的文本，不添加前言或解释。".to_string(),
             _ => "你是划词助手。请用清晰、简洁、准确的中文回答用户的问题。".to_string(),
         };
 

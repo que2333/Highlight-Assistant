@@ -1,448 +1,100 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import {
-  Brain,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  Pin,
-  PinOff,
-  Plus,
-  Send,
-  Settings,
-  Sparkles,
-  Square,
-  X,
-} from "lucide-react";
-import {
-  api,
-  createRequestId,
-  REASONING_EFFORT_OPTIONS,
-  type AiChunkPayload,
-  type AiDonePayload,
-  type AiErrorPayload,
-  type AppSettings,
-  type ChatMessage,
-  type ReasoningEffort,
-} from "../lib/tauri";
+import { Bot, Check, Copy, Loader2, Plus, Send, Settings, Square } from "lucide-react";
+import { api, createRequestId, REASONING_EFFORT_OPTIONS, type AiChunkPayload, type AiDonePayload, type AiErrorPayload, type AppSettings, type ChatMessage, type ReasoningEffort } from "../lib/tauri";
+import { normalizeSettings } from "../lib/selection";
 import { MarkdownView } from "../components/MarkdownView";
+import { WindowHeader } from "../components/WindowHeader";
 
-interface MessageItem {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  reasoning?: string;
-}
-
-const QUICK_PROMPTS = [
-  { label: "翻译成中文", prefix: "请把下面内容翻译成自然地道的中文：\n" },
-  { label: "通俗解释", prefix: "请用通俗易懂的方式解释：" },
-  { label: "润色文字", prefix: "请帮我润色以下文字，让表达更专业简洁：\n" },
-  { label: "提炼要点", prefix: "请提炼以下内容的核心要点：\n" },
+interface Message { id: string; role: "user" | "assistant"; content: string; reasoning?: string }
+const PROMPTS = [
+  { name: "翻译成中文", prompt: "请把以下内容翻译成自然的中文：\n" },
+  { name: "通俗解释", prompt: "请用通俗易懂的方式解释：\n" },
+  { name: "优化表达", prompt: "请优化以下内容的表达：\n" },
+  { name: "提炼要点", prompt: "请提炼以下内容的核心要点：\n" },
 ];
 
 export function QuickAskWindow() {
-  const [messages, setMessages] = useState<MessageItem[]>([]);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [error, setError] = useState("");
   const [pinned, setPinned] = useState(false);
-  const [modelName, setModelName] = useState("deepseek-v4.1-flash");
+  const [opacity, setOpacity] = useState(100);
+  const [session, setSession] = useState("");
   const [effort, setEffort] = useState<ReasoningEffort>("medium");
-  const [showReasoning, setShowReasoning] = useState(false);
-  const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  const activeRequestIdRef = useRef<string>("");
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [copiedId, setCopiedId] = useState("");
+  const configRef = useRef<AppSettings | null>(null);
+  const request = useRef("");
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    void api.getSettings().then((s) => {
-      setModelName(s.model);
-      setShowReasoning(s.showReasoning);
-      setEffort(s.quickAskReasoningEffort || "medium");
-    });
+  const autoScroll = useRef(true);
+  const reset = useCallback(() => {
+    const previous = request.current; request.current = "";
+    if (previous) void api.cancelAi(previous).catch((reason) => setError(String(reason)));
+    setMessages([]); setInput(""); setError(""); setStreaming(false); autoScroll.current = true; inputRef.current?.focus();
   }, []);
-
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        void api.hideWindow("quick-ask");
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
-        e.preventDefault();
-        void handleNewChat();
-      }
+    const apply = (value: AppSettings) => {
+      const config = normalizeSettings(value); setSettings(config); configRef.current = config;
+      setPinned(config.autoPin); setOpacity(config.windowOpacity); setEffort(config.quickAskReasoningEffort);
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  useEffect(() => {
-    const unsubs = [
-      listen<AppSettings>("settings:updated", (ev) => {
-        setModelName(ev.payload.model);
-        setShowReasoning(ev.payload.showReasoning);
-        setEffort(ev.payload.quickAskReasoningEffort || "medium");
+    void api.getSettings().then(apply).catch((reason) => setError(String(reason)));
+    const open = () => { setSession(createRequestId()); setPinned(configRef.current?.autoPin ?? true); setOpacity(configRef.current?.windowOpacity ?? 100); inputRef.current?.focus(); };
+    const listeners = [
+      listen<AppSettings>("settings:updated", ({ payload }) => apply(payload)),
+      listen("quick-ask:focus", open),
+      listen<{ text: string }>("quick-ask:seed", ({ payload }) => { reset(); setInput(`关于这段内容：\n> ${payload.text.replace(/\n/g, "\n> ")}\n\n`); open(); }),
+      listen<AiChunkPayload>("ai:chunk", ({ payload }) => {
+        if (payload.requestId !== request.current) return;
+        setMessages((current) => current.map((message) => message.id === payload.requestId ? { ...message, content: message.content + payload.delta, reasoning: (message.reasoning ?? "") + payload.reasoningDelta } : message));
       }),
-      listen("quick-ask:focus", () => {
-        setTimeout(() => textareaRef.current?.focus(), 20);
-      }),
-      listen<{ text: string }>("quick-ask:seed", (ev) => {
-        const quoted = `关于这段内容：\n> ${ev.payload.text.replace(/\n/g, "\n> ")}\n\n`;
-        setInput(quoted);
-        setTimeout(() => {
-          const el = textareaRef.current;
-          if (el) {
-            el.focus();
-            el.setSelectionRange(quoted.length, quoted.length);
-          }
-        }, 30);
-      }),
-      listen<AiChunkPayload>("ai:chunk", (ev) => {
-        const { requestId, delta, reasoningDelta } = ev.payload;
-        if (requestId !== activeRequestIdRef.current) return;
-        setMessages((prev) => {
-          const idx = prev.findIndex((m) => m.id === requestId);
-          if (idx === -1) return prev;
-          const next = [...prev];
-          next[idx] = {
-            ...next[idx],
-            content: next[idx].content + delta,
-            reasoning: (next[idx].reasoning || "") + reasoningDelta,
-          };
-          return next;
-        });
-      }),
-      listen<AiDonePayload>("ai:done", (ev) => {
-        if (ev.payload.requestId !== activeRequestIdRef.current) return;
-        setStreaming(false);
-      }),
-      listen<AiErrorPayload>("ai:error", (ev) => {
-        if (ev.payload.requestId !== activeRequestIdRef.current) return;
-        setStreaming(false);
-        setErrorMsg(ev.payload.error);
-      }),
+      listen<AiDonePayload>("ai:done", ({ payload }) => { if (payload.requestId === request.current) setStreaming(false); }),
+      listen<AiErrorPayload>("ai:error", ({ payload }) => { if (payload.requestId === request.current) { setStreaming(false); setError(payload.error); } }),
     ];
-
-    return () => {
-      unsubs.forEach((p) => void p.then((fn) => fn()));
-    };
-  }, []);
-
+    return () => listeners.forEach((listener) => void listener.then((unlisten) => unlisten()));
+  }, [reset]);
+  useEffect(() => { if (autoScroll.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [messages, error]);
+  const stop = () => { const active = request.current; request.current = ""; setStreaming(false); if (active) void api.cancelAi(active).catch((reason) => setError(String(reason))); };
+  const close = () => { stop(); void api.hideWindow("quick-ask"); };
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [messages, errorMsg]);
-
-  const handleSend = async () => {
-    const prompt = input.trim();
-    if (!prompt || streaming) return;
-
-    const history: ChatMessage[] = messages
-      .filter((m) => m.content.trim().length > 0)
-      .map((m) => ({ role: m.role, content: m.content }));
+    const keydown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if (event.key === "Escape") { event.preventDefault(); if (streaming) stop(); else close(); }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") { event.preventDefault(); reset(); }
+    };
+    window.addEventListener("keydown", keydown); return () => window.removeEventListener("keydown", keydown);
+  }, [reset, streaming]);
+  const send = async () => {
+    const prompt = input.trim(); if (!prompt || streaming) return;
+    const history: ChatMessage[] = messages.filter((message) => message.content.trim()).map((message) => ({ role: message.role, content: message.content }));
     history.push({ role: "user", content: prompt });
-
-    const reqId = createRequestId();
-    activeRequestIdRef.current = reqId;
-
-    const userMsg: MessageItem = { id: `u-${Date.now()}`, role: "user", content: prompt };
-    setInput("");
-    setErrorMsg(null);
-    setStreaming(true);
-    setMessages((prev) => [
-      ...prev,
-      userMsg,
-      { id: reqId, role: "assistant", content: "", reasoning: "" },
-    ]);
-
-    try {
-      await api.runQuickAskAi(reqId, history, effort);
-    } catch (err) {
-      if (activeRequestIdRef.current === reqId) {
-        setStreaming(false);
-        setErrorMsg(String(err));
-      }
-    }
+    const requestId = createRequestId(); request.current = requestId; autoScroll.current = true;
+    setInput(""); setError(""); setStreaming(true);
+    setMessages((current) => [...current, { id: `user-${requestId}`, role: "user", content: prompt }, { id: requestId, role: "assistant", content: "", reasoning: "" }]);
+    try { await api.runQuickAskAi(requestId, history, effort); }
+    catch (reason) { if (request.current === requestId) { setStreaming(false); setError(String(reason)); } }
   };
-
-  const handleNewChat = async () => {
-    if (activeRequestIdRef.current) {
-      await api.cancelAi(activeRequestIdRef.current);
-    }
-    activeRequestIdRef.current = "";
-    setMessages([]);
-    setErrorMsg(null);
-    setStreaming(false);
-    setTimeout(() => textareaRef.current?.focus(), 20);
-  };
-
-  const handleStop = async () => {
-    if (activeRequestIdRef.current) {
-      await api.cancelAi(activeRequestIdRef.current);
-      setStreaming(false);
-    }
-  };
-
-  const togglePin = async () => {
-    const next = !pinned;
-    setPinned(next);
-    await api.setQuickAskPinned(next);
-  };
-
-  const handleCopy = async (id: string, text: string) => {
-    await api.copyText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1400);
-  };
-
-  return (
-    <div className="w-full h-full p-2">
-      <div className="glass-panel w-full h-full rounded-2xl flex flex-col overflow-hidden">
-        {/* Draggable Top Bar */}
-        <div
-          data-tauri-drag-region
-          className="h-11 px-3.5 border-b border-[var(--border-color)] flex items-center justify-between shrink-0 cursor-move"
-        >
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-2 pointer-events-none">
-              <div className="w-6 h-6 rounded-lg bg-[var(--accent)] text-white flex items-center justify-center shadow-xs">
-                <Sparkles className="w-3.5 h-3.5" />
-              </div>
-              <span className="font-semibold text-[13.5px] tracking-tight">划词助手</span>
-              <span className="px-2 py-0.5 rounded-md bg-[var(--surface-subtle)] text-[11px] text-[var(--text-secondary)] font-mono">
-                {modelName}
-              </span>
-            </div>
-
-            <div
-              className="h-6 px-1.5 rounded-md bg-[var(--surface-subtle)] border border-transparent hover:border-[var(--border-color)] flex items-center gap-1"
-              title="弹窗助手思考强度"
-            >
-              <Brain className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
-              <select
-                value={effort}
-                onChange={(e) => setEffort(e.target.value as ReasoningEffort)}
-                className="bg-transparent text-[11px] text-[var(--text-secondary)] outline-none cursor-pointer"
-              >
-                {REASONING_EFFORT_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.short}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-0.5">
-            {messages.length > 0 && (
-              <button
-                type="button"
-                onClick={() => void handleNewChat()}
-                className="h-7 px-2 rounded-lg text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
-                title="新对话 (Cmd/Ctrl+N)"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>新对话</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => void togglePin()}
-              className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
-                pinned
-                  ? "text-[var(--accent)] bg-[var(--accent-soft)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
-              }`}
-              title={pinned ? "取消置顶" : "置顶弹窗（点击外部不隐藏）"}
-            >
-              {pinned ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => void api.openSettings()}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
-              title="偏好设置"
-            >
-              <Settings className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void api.hideWindow("quick-ask")}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
-              title="收起 (Esc)"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Messages / Empty Spotlight Welcome */}
-        <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3.5">
-          {messages.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center py-6">
-              <div className="w-11 h-11 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center mb-3">
-                <Sparkles className="w-5 h-5" />
-              </div>
-              <p className="text-[14.5px] font-medium text-[var(--text-primary)]">
-                随时向 AI 提问
-              </p>
-              <p className="text-[12px] text-[var(--text-muted)] mt-1">
-                Enter 发送 · Shift+Enter 换行 · Esc 快速收起
-              </p>
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2 max-w-md">
-                {QUICK_PROMPTS.map((item) => (
-                  <button
-                    key={item.label}
-                    type="button"
-                    onClick={() => {
-                      setInput(item.prefix);
-                      textareaRef.current?.focus();
-                    }}
-                    className="px-3 py-1.5 rounded-full text-[12px] bg-[var(--surface-subtle)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] text-[var(--text-secondary)] border border-[var(--border-color)] transition-colors cursor-pointer"
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            messages.map((msg, idx) => {
-              const isLast = idx === messages.length - 1;
-              const isCurrentStream = streaming && isLast && msg.role === "assistant";
-              if (msg.role === "user") {
-                return (
-                  <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-[82%] px-3.5 py-2 rounded-2xl rounded-br-sm bg-[var(--accent)] text-white text-[13.5px] whitespace-pre-wrap select-text">
-                      {msg.content}
-                    </div>
-                  </div>
-                );
-              }
-              return (
-                <div key={msg.id} className="group space-y-1.5">
-                  {showReasoning && msg.reasoning && (
-                    <div className="rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-color)] px-2.5 py-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedReasoning((prev) => ({
-                            ...prev,
-                            [msg.id]: !prev[msg.id],
-                          }))
-                        }
-                        className="text-[11px] text-[var(--text-muted)] flex items-center gap-1 cursor-pointer"
-                      >
-                        <span>思考过程</span>
-                        {expandedReasoning[msg.id] ? (
-                          <ChevronUp className="w-3 h-3" />
-                        ) : (
-                          <ChevronDown className="w-3 h-3" />
-                        )}
-                      </button>
-                      {expandedReasoning[msg.id] && (
-                        <p className="mt-1 text-[11.5px] text-[var(--text-secondary)] whitespace-pre-wrap select-text">
-                          {msg.reasoning}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-color)] px-3.5 py-2.5">
-                    {msg.content ? (
-                      <MarkdownView content={msg.content} streaming={isCurrentStream} />
-                    ) : isCurrentStream ? (
-                      <div className="flex items-center gap-2 text-[12.5px] text-[var(--text-muted)]">
-                        <span className="inline-block w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse" />
-                        <span>{msg.reasoning ? "深度思考中..." : "正在连接模型..."}</span>
-                      </div>
-                    ) : null}
-
-                    {!isCurrentStream && msg.content && (
-                      <div className="mt-2 pt-1.5 border-t border-[var(--border-color)] flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => void handleCopy(msg.id, msg.content)}
-                          className="text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
-                        >
-                          {copiedId === msg.id ? (
-                            <>
-                              <Check className="w-3 h-3 text-emerald-500" />
-                              <span>已复制</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" />
-                              <span>复制</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
-
-          {errorMsg && (
-            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/25 text-red-500 text-[12.5px] select-text">
-              <div>{errorMsg}</div>
-              <button
-                type="button"
-                onClick={() => void api.openSettings()}
-                className="mt-1 text-[12px] underline cursor-pointer"
-              >
-                打开设置检查 API 配置
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Prompt Input Dock */}
-        <div className="p-3 border-t border-[var(--border-color)] shrink-0">
-          <div className="flex items-end gap-2 bg-[var(--surface-subtle)] rounded-xl border border-[var(--border-color)] focus-within:border-[var(--accent)] px-3 py-2 transition-colors">
-            <textarea
-              ref={textareaRef}
-              rows={2}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void handleSend();
-                }
-              }}
-              placeholder="输入你的问题，按 Enter 发送..."
-              className="flex-1 bg-transparent outline-none resize-none text-[13.5px] leading-relaxed max-h-32 select-text"
-            />
-            {streaming ? (
-              <button
-                type="button"
-                onClick={() => void handleStop()}
-                className="h-8 px-3 rounded-lg bg-red-500/15 text-red-500 hover:bg-red-500/25 flex items-center gap-1 text-[12px] font-medium shrink-0 cursor-pointer"
-                title="停止生成"
-              >
-                <Square className="w-3 h-3 fill-current" />
-                <span>停止</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void handleSend()}
-                disabled={!input.trim()}
-                className="h-8 px-3 rounded-lg bg-[var(--accent)] text-white hover:opacity-90 disabled:opacity-35 flex items-center gap-1.5 text-[12.5px] font-medium shrink-0 cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>发送</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
+  return <div className="window-frame" style={{ opacity: opacity / 100 }}>
+    <WindowHeader label="quick-ask" title={<><Bot size={14} /><span>快捷问答</span></>} pinned={pinned} opacity={opacity} session={session} onPinned={setPinned} onOpacity={setOpacity} onClose={close} onError={setError}>
+      <button className="cs-icon-button" aria-label="新对话" title="新对话 (Ctrl+N)" onClick={reset}><Plus size={14} /></button><button className="cs-icon-button" aria-label="打开设置" title="设置" onClick={() => void api.openSettings()}><Settings size={13} /></button>
+    </WindowHeader>
+    <div className="window-config"><span className="model-name" title={settings?.model}>{settings?.model}</span><select aria-label="问答思考强度" className="cs-select" value={effort} onChange={(event) => setEffort(event.target.value as ReasoningEffort)}>{REASONING_EFFORT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.short}</option>)}</select></div>
+    <div ref={scrollRef} className="window-content" onScroll={() => { const element = scrollRef.current; if (element) autoScroll.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32; }}>
+      {!messages.length && <div className="chat-empty"><Bot size={28} /><span>有什么可以帮你？</span><p>Enter 发送 · Shift+Enter 换行</p><div className="chat-prompts">{PROMPTS.map((item) => <button className="cs-button" key={item.name} onClick={() => { setInput(item.prompt); inputRef.current?.focus(); }}>{item.name}</button>)}</div></div>}
+      {messages.map((message, index) => <div className="chat-message" data-role={message.role} key={message.id}>
+        {message.role === "user" ? message.content : <>
+          {settings?.showReasoning && message.reasoning && <details className="reasoning-block"><summary>思考过程</summary><p className="whitespace-pre-wrap mt-2">{message.reasoning}</p></details>}
+          {message.content ? <MarkdownView content={message.content} streaming={streaming && index === messages.length - 1} /> : streaming && index === messages.length - 1 ? <div className="window-loading"><Loader2 size={14} className="animate-spin" />{message.reasoning ? "思考中…" : "正在连接模型…"}</div> : null}
+          {message.content && <button className="cs-icon-button copy-message" aria-label="复制回答" onClick={() => void api.copyText(message.content).then(() => { setCopiedId(message.id); setTimeout(() => setCopiedId(""), 1400); }).catch((reason) => setError(String(reason)))}>{copiedId === message.id ? <Check size={14} /> : <Copy size={14} />}</button>}
+        </>}
+      </div>)}
+      {error && <div role="alert" className="cs-error break-words text-[13px]">{error}<button className="cs-link block mt-2" onClick={() => void api.openSettings()}>打开设置</button></div>}
     </div>
-  );
+    <form className="window-followup" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+      <textarea ref={inputRef} aria-label="输入问题" rows={2} value={input} placeholder="输入消息…" onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
+      {streaming ? <button type="button" className="cs-icon-button" aria-label="停止生成" onClick={stop}><Square size={14} /></button> : <button type="submit" className="cs-icon-button" aria-label="发送消息" disabled={!input.trim()}><Send size={16} /></button>}
+    </form>
+  </div>;
 }

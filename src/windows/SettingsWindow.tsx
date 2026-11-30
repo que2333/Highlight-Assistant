@@ -3,1363 +3,174 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
-import {
-  AlertTriangle,
-  ArrowUpCircle,
-  CheckCircle2,
-  Download,
-  Eye,
-  EyeOff,
-  Keyboard,
-  ListFilter,
-  Loader2,
-  MousePointerClick,
-  Plus,
-  RefreshCw,
-  Save,
-  ShieldCheck,
-  Sparkles,
-  Trash2,
-} from "lucide-react";
-import {
-  api,
-  REASONING_EFFORT_OPTIONS,
-  type AppSettings,
-  type ProviderConfig,
-  type ReasoningEffort,
-} from "../lib/tauri";
+import { ArrowDown, ArrowUp, Check, ChevronRight, GripVertical, Loader2, Pencil, Plus, RotateCcw, Settings2, Trash2, X } from "lucide-react";
+import { api, REASONING_EFFORT_OPTIONS, type AppSettings, type CustomAction, type ReasoningEffort } from "../lib/tauri";
+import { DEFAULT_ACTION_ORDER, getActions, normalizeSettings } from "../lib/selection";
+import { Help, Modal, RadioOptions, SettingGroup, SettingRow, Switch } from "../components/SettingsPrimitives";
+import { ActionDialog, FilterDialog, ProviderDialog, ShortcutDialog } from "../components/SettingsDialogs";
+import { SelectionToolbar } from "../components/SelectionToolbar";
 
-const OPENCODE_PRESET_MODELS = [
-  "deepseek-v4.1-flash",
-  "deepseek-v4-pro",
-  "glm-5.3-flash",
-  "kimi-k3",
-  "qwen3.7-plus",
-];
-
-const PROVIDER_TEMPLATES: { name: string; baseUrl: string; model: string }[] = [
-  { name: "自定义供应商", baseUrl: "https://", model: "" },
-  { name: "DeepSeek 官方", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-  { name: "OpenAI 官方", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-  { name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "deepseek/deepseek-chat" },
-  { name: "硅基流动", baseUrl: "https://api.siliconflow.cn/v1", model: "deepseek-ai/DeepSeek-V3" },
-  { name: "本地 Ollama", baseUrl: "http://localhost:11434/v1", model: "qwen2.5:7b" },
-];
-
-const MODIFIER_CODES = new Set([
-  "MetaLeft",
-  "MetaRight",
-  "OSLeft",
-  "OSRight",
-  "ControlLeft",
-  "ControlRight",
-  "AltLeft",
-  "AltRight",
-  "ShiftLeft",
-  "ShiftRight",
-  "CapsLock",
-]);
-
-const MODIFIER_KEYS = new Set(["Meta", "Control", "Alt", "Shift", "CapsLock"]);
-
-const SUPPORTED_NAMED_CODES = new Set([
-  "Backquote",
-  "Backslash",
-  "BracketLeft",
-  "BracketRight",
-  "Comma",
-  "Equal",
-  "Minus",
-  "Period",
-  "Quote",
-  "Semicolon",
-  "Slash",
-  "Backspace",
-  "Enter",
-  "Space",
-  "Tab",
-  "Delete",
-  "End",
-  "Home",
-  "Insert",
-  "PageDown",
-  "PageUp",
-  "ArrowUp",
-  "ArrowDown",
-  "ArrowLeft",
-  "ArrowRight",
-  "NumpadAdd",
-  "NumpadDecimal",
-  "NumpadDivide",
-  "NumpadEnter",
-  "NumpadEqual",
-  "NumpadMultiply",
-  "NumpadSubtract",
-]);
-
-const CODE_DISPLAY_SYMBOLS: Record<string, string> = {
-  Backquote: "`",
-  Backslash: "\\",
-  BracketLeft: "[",
-  BracketRight: "]",
-  Comma: ",",
-  Equal: "=",
-  Minus: "-",
-  Period: ".",
-  Quote: "'",
-  Semicolon: ";",
-  Slash: "/",
-  ArrowUp: "↑",
-  ArrowDown: "↓",
-  ArrowLeft: "←",
-  ArrowRight: "→",
-};
-
-function formatKeyEventToShortcut(e: KeyboardEvent): string | null {
-  const modifiers: string[] = [];
-  if (e.metaKey) modifiers.push("Super");
-  if (e.ctrlKey) modifiers.push("Ctrl");
-  if (e.altKey) modifiers.push("Alt");
-  if (e.shiftKey) modifiers.push("Shift");
-
-  if (modifiers.length === 0) {
-    return null;
-  }
-
-  // Only ignore actual modifier keys; do NOT ignore "Dead" / "Process" because
-  // macOS Option+letter dead keys and CJK IME still provide the physical e.code.
-  if (MODIFIER_CODES.has(e.code) || MODIFIER_KEYS.has(e.key)) {
-    return null;
-  }
-
-  let mainKey: string | null = null;
-  const code = e.code || "";
-  if (code === "Space") {
-    mainKey = "Space";
-  } else if (/^Key[A-Z]$/.test(code)) {
-    mainKey = code.slice(3);
-  } else if (/^Digit[0-9]$/.test(code)) {
-    mainKey = code.slice(5);
-  } else if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) {
-    mainKey = code;
-  } else if (/^Numpad[0-9]$/.test(code)) {
-    mainKey = code;
-  } else if (SUPPORTED_NAMED_CODES.has(code)) {
-    mainKey = code;
-  } else if (/^[a-zA-Z0-9]$/.test(e.key)) {
-    mainKey = e.key.toUpperCase();
-  }
-
-  if (!mainKey) {
-    return null;
-  }
-
-  return [...modifiers, mainKey].join("+");
-}
-
-function formatShortcutForDisplay(shortcut: string, platform: string): string {
-  if (!shortcut) return "";
-  const isMac = platform === "macos";
-  return shortcut
-    .split("+")
-    .map((part) => {
-      const token = part.trim();
-      const upper = token.toUpperCase();
-      if (isMac) {
-        if (upper === "SUPER" || upper === "CMD" || upper === "COMMAND") return "⌘";
-        if (upper === "ALT" || upper === "OPTION") return "⌥";
-        if (upper === "CTRL" || upper === "CONTROL") return "⌃";
-        if (upper === "SHIFT") return "⇧";
-      } else {
-        if (upper === "SUPER" || upper === "CMD" || upper === "COMMAND") return "Win";
-      }
-      return CODE_DISPLAY_SYMBOLS[token] ?? token;
-    })
-    .join(isMac ? " " : "+");
-}
-
-function formatModifiersPreview(e: KeyboardEvent, platform: string): string {
-  const isMac = platform === "macos";
-  const parts: string[] = [];
-  if (e.metaKey) parts.push(isMac ? "⌘" : "Win");
-  if (e.ctrlKey) parts.push(isMac ? "⌃" : "Ctrl");
-  if (e.altKey) parts.push(isMac ? "⌥" : "Alt");
-  if (e.shiftKey) parts.push(isMac ? "⇧" : "Shift");
-  return parts.length > 0 ? `${parts.join(isMac ? " " : "+")} + ...` : "";
-}
-
-function syncActiveFields(s: AppSettings, activeId: string): AppSettings {
-  const active = s.providers.find((p) => p.id === activeId) || s.providers[0];
-  if (!active) return s;
-  return {
-    ...s,
-    activeProviderId: active.id,
-    baseUrl: active.baseUrl,
-    apiKey: active.apiKey,
-    model: active.model,
-  };
-}
+type Dialog = "providers" | "filter" | "action" | "search" | "reset" | "quick-shortcut" | "selection-shortcut" | "models" | null;
 
 export function SettingsWindow() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [platform, setPlatform] = useState("macos");
-  const [appVersion, setAppVersion] = useState("0.2.3");
-  const [axTrusted, setAxTrusted] = useState(true);
-  const [resettingAx, setResettingAx] = useState(false);
-  const [showKey, setShowKey] = useState(false);
-  const [blacklistText, setBlacklistText] = useState("");
-  const [whitelistText, setWhitelistText] = useState("");
-  const [recordingShortcut, setRecordingShortcut] = useState(false);
-  const [recordingPreview, setRecordingPreview] = useState("");
-  const [savingShortcut, setSavingShortcut] = useState(false);
-  const shortcutButtonRef = useRef<HTMLButtonElement | null>(null);
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const current = useRef<AppSettings | null>(null);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const revision = useRef(0);
+  const pending = useRef(0);
+  const [platform, setPlatform] = useState("windows");
+  const [version, setVersion] = useState("0.2.3");
+  const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
+  const [loadingError, setLoadingError] = useState("");
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [editingAction, setEditingAction] = useState<CustomAction | null>(null);
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dropId, setDropId] = useState<string | null>(null);
+  const [searchUrl, setSearchUrl] = useState("");
+  const [trusted, setTrusted] = useState(true);
+  const [checking, setChecking] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [updateText, setUpdateText] = useState("");
+  const [updateVersion, setUpdateVersion] = useState("");
+  const updateRef = useRef<Update | null>(null);
+  const apply = (value: AppSettings) => { const normalized = normalizeSettings(value); current.current = normalized; setSettings(normalized); };
 
-  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
-  const [fetchingModels, setFetchingModels] = useState(false);
-
-  const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [statusBanner, setStatusBanner] = useState<{
-    type: "ok" | "err";
-    text: string;
-  } | null>(null);
-
-  // Auto-updater state
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [installingUpdate, setInstallingUpdate] = useState(false);
-  const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
-  const [updateStatusText, setUpdateStatusText] = useState<string | null>(null);
-  const [availableUpdate, setAvailableUpdate] = useState<{
-    version: string;
-    body?: string;
-  } | null>(null);
-  const pendingUpdateRef = useRef<Update | null>(null);
-
-  const runUpdateCheck = useCallback(async (silent = false) => {
-    setCheckingUpdate(true);
-    if (!silent) setUpdateStatusText(null);
-    try {
-      const update = await check();
-      if (update) {
-        pendingUpdateRef.current = update;
-        setAvailableUpdate({
-          version: update.version,
-          body: update.body || undefined,
-        });
-        setUpdateStatusText(`发现新版本 v${update.version}，点击下方按钮即可自动下载并更新！`);
-      } else {
-        pendingUpdateRef.current = null;
-        setAvailableUpdate(null);
-        if (!silent) {
-          setUpdateStatusText("当前已是最新版本。");
+  const commit = useCallback((patch: Partial<AppSettings>): Promise<boolean> => {
+    if (!current.current) return Promise.resolve(false);
+    const next = { ...current.current, ...patch };
+    current.current = next; setSettings(next);
+    const ownRevision = ++revision.current;
+    pending.current++;
+    const result = queue.current.then(async () => {
+      try {
+        const saved = await api.saveSettings(next);
+        if (ownRevision === revision.current) apply(saved);
+        setStatus({ text: "设置已保存" });
+        return true;
+      } catch (error) {
+        setStatus({ text: `保存失败：${String(error)}`, error: true });
+        if (ownRevision === revision.current) {
+          try { apply(await api.getSettings()); } catch { setStatus({ text: "无法读取已保存设置，请重新打开设置窗口。", error: true }); }
         }
-      }
-    } catch (err) {
-      if (!silent) {
-        setUpdateStatusText(`检查更新失败：${String(err)}`);
-      }
-    } finally {
-      setCheckingUpdate(false);
-    }
+        return false;
+      } finally { pending.current--; }
+    });
+    queue.current = result;
+    return result;
   }, []);
 
-  const handleInstallUpdate = async () => {
-    const update = pendingUpdateRef.current;
-    if (!update) return;
-    setInstallingUpdate(true);
-    setDownloadProgress(0);
-    setUpdateStatusText("正在下载更新包...");
+  const checkUpdate = useCallback(async () => {
+    setChecking(true); setUpdateText("");
     try {
-      let downloaded = 0;
-      let total = 0;
-      await update.downloadAndInstall((event) => {
-        if (event.event === "Started") {
-          total = event.data.contentLength || 0;
-          setDownloadProgress(0);
-        } else if (event.event === "Progress") {
-          downloaded += event.data.chunkLength;
-          if (total > 0) {
-            setDownloadProgress(Math.min(99, Math.round((downloaded / total) * 100)));
-          }
-        } else if (event.event === "Finished") {
-          setDownloadProgress(100);
-          setUpdateStatusText("下载完成，正在安装并重启划词助手...");
-        }
-      });
-      await relaunch();
-    } catch (err) {
-      setInstallingUpdate(false);
-      setDownloadProgress(null);
-      setUpdateStatusText(`安装更新失败：${String(err)}`);
-    }
-  };
+      const update = await check(); updateRef.current = update;
+      setUpdateVersion(update?.version ?? "");
+      setUpdateText(update ? `发现新版本 ${update.version}` : "当前已是最新版本");
+    } catch (error) { setUpdateText(`检查更新失败：${String(error)}`); }
+    finally { setChecking(false); }
+  }, []);
 
   useEffect(() => {
-    void (async () => {
-      const [plat, s, ver] = await Promise.all([
-        api.getPlatform(),
-        api.getSettings(),
-        getVersion().catch(() => "0.2.3"),
-      ]);
-      setPlatform(plat);
-      setAppVersion(ver);
-      setSettings(s);
-      setBlacklistText(s.blacklist.join("\n"));
-      setWhitelistText(s.whitelist.join("\n"));
-      if (plat === "macos") {
-        const trusted = await api.checkAccessibility(false);
-        setAxTrusted(trusted);
-      }
-      // Silent update check 3 seconds after startup
-      setTimeout(() => {
-        void runUpdateCheck(true);
-      }, 3000);
-    })();
-
-    const unsubs = [
-      listen<AppSettings>("settings:updated", (ev) => {
-        setSettings(ev.payload);
-        setBlacklistText(ev.payload.blacklist.join("\n"));
-        setWhitelistText(ev.payload.whitelist.join("\n"));
-      }),
-      listen("updater:check", () => {
-        void runUpdateCheck(false);
-      }),
-      listen<boolean>("accessibility:granted", (ev) => {
-        if (ev.payload) {
-          setAxTrusted(true);
-          setStatusBanner({ type: "ok", text: "已获得 macOS 辅助功能权限，划词助手已就绪！" });
-        }
-      }),
+    void Promise.all([api.getPlatform(), api.getSettings(), getVersion().catch(() => "0.2.3")]).then(([os, saved, appVersion]) => {
+      setPlatform(os); document.body.dataset.platform = os; apply(saved); setVersion(appVersion);
+      if (os === "macos") void api.checkAccessibility(false).then(setTrusted);
+    }).catch((error) => setLoadingError(String(error)));
+    const listeners = [
+      listen<AppSettings>("settings:updated", (event) => { if (!pending.current) apply(event.payload); }),
+      listen("updater:check", () => void checkUpdate()),
+      listen<boolean>("accessibility:granted", (event) => setTrusted(event.payload)),
     ];
-    return () => {
-      unsubs.forEach((p) => void p.then((fn) => fn()));
-    };
-  }, [runUpdateCheck]);
-
-  // Re-check macOS Accessibility automatically when user returns from System Settings
+    return () => { listeners.forEach((listener) => void listener.then((unlisten) => unlisten())); };
+  }, [checkUpdate]);
+  useEffect(() => { if (!status || status.error) return; const timer = setTimeout(() => setStatus(null), 1800); return () => clearTimeout(timer); }, [status]);
   useEffect(() => {
-    if (platform !== "macos" || axTrusted) return;
-    const onFocus = () => {
-      void api.checkAccessibility(false).then((trusted) => {
-        if (trusted) {
-          setAxTrusted(true);
-          setStatusBanner({ type: "ok", text: "已获得 macOS 辅助功能权限，划词助手已就绪！" });
-        }
-      });
-    };
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [platform, axTrusted]);
+    if (platform !== "macos" || trusted) return;
+    const focus = () => void api.checkAccessibility(false).then(setTrusted);
+    window.addEventListener("focus", focus); return () => window.removeEventListener("focus", focus);
+  }, [platform, trusted]);
 
-  // Global window-level capture for shortcut recording so macOS WKWebView
-  // (where clicking a <button> does not grant keyboard focus) reliably captures keystrokes.
-  useEffect(() => {
-    if (!recordingShortcut) {
-      setRecordingPreview("");
-      return;
-    }
-
-    let committed = false;
-    (document.activeElement as HTMLElement | null)?.blur?.();
-    void api.setShortcutRecording(true);
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-
-      if (
-        (e.key === "Escape" || e.code === "Escape") &&
-        !e.metaKey &&
-        !e.ctrlKey &&
-        !e.altKey &&
-        !e.shiftKey
-      ) {
-        setRecordingShortcut(false);
-        return;
-      }
-
-      const combo = formatKeyEventToShortcut(e);
-      if (!combo) {
-        setRecordingPreview(formatModifiersPreview(e, platform));
-        return;
-      }
-
-      committed = true;
-      setRecordingShortcut(false);
-      setRecordingPreview("");
-      setSavingShortcut(true);
-      void api
-        .updateQuickAskShortcut(combo)
-        .then((saved) => {
-          setSettings((prev) =>
-            prev ? { ...prev, quickAskShortcut: saved.quickAskShortcut } : saved,
-          );
-          setStatusBanner({
-            type: "ok",
-            text: `弹窗助手全局快捷键已更新并立即生效：${formatShortcutForDisplay(
-              saved.quickAskShortcut,
-              platform,
-            )}`,
-          });
-        })
-        .catch((err) => {
-          setStatusBanner({ type: "err", text: String(err) });
-        })
-        .finally(() => {
-          setSavingShortcut(false);
-        });
-    };
-
-    const onKeyUp = (e: KeyboardEvent) => {
-      setRecordingPreview(formatModifiersPreview(e, platform));
-    };
-
-    const onMouseDown = (e: MouseEvent) => {
-      if (shortcutButtonRef.current?.contains(e.target as Node)) {
-        return;
-      }
-      setRecordingShortcut(false);
-    };
-
-    const onWindowBlur = () => {
-      setRecordingShortcut(false);
-    };
-
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("keyup", onKeyUp, true);
-    window.addEventListener("mousedown", onMouseDown, true);
-    window.addEventListener("blur", onWindowBlur);
-
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("keyup", onKeyUp, true);
-      window.removeEventListener("mousedown", onMouseDown, true);
-      window.removeEventListener("blur", onWindowBlur);
-      if (!committed) {
-        void api.setShortcutRecording(false);
-      }
-    };
-  }, [recordingShortcut, platform]);
-
-  const activeProvider: ProviderConfig | undefined = settings
-    ? settings.providers.find((p) => p.id === settings.activeProviderId) || settings.providers[0]
-    : undefined;
-
-  const updateActiveProvider = (patch: Partial<ProviderConfig>) => {
-    if (!settings || !activeProvider) return;
-    const nextProviders = settings.providers.map((p) =>
-      p.id === activeProvider.id ? { ...p, ...patch } : p,
-    );
-    setSettings(syncActiveFields({ ...settings, providers: nextProviders }, activeProvider.id));
+  if (!settings) return <div className="settings-page flex items-center justify-center"><p role={loadingError ? "alert" : "status"}>{loadingError || "加载中…"}</p></div>;
+  const actions = getActions(settings);
+  const enabled = actions.filter((action) => settings.selectionActions.includes(action.id));
+  const disabled = actions.filter((action) => !settings.selectionActions.includes(action.id));
+  const provider = settings.providers.find((item) => item.id === settings.activeProviderId) ?? settings.providers[0];
+  const toggleAction = (id: string, enable: boolean) => {
+    if (!enable && enabled.length === 1) { setStatus({ text: "至少保留一个启用的功能", error: true }); return; }
+    if (enable && enabled.length >= 8) { setStatus({ text: "最多启用 8 个功能，请先禁用其他功能", error: true }); return; }
+    const nextEnabled = enable ? [...enabled.map((item) => item.id), id] : enabled.filter((item) => item.id !== id).map((item) => item.id);
+    void commit({ selectionActions: nextEnabled, selectionActionOrder: [...nextEnabled, ...actions.map((item) => item.id).filter((item) => !nextEnabled.includes(item))] });
   };
-
-  const handleSelectProvider = (id: string) => {
-    if (!settings) return;
-    setFetchedModels([]);
-    setSettings(syncActiveFields(settings, id));
+  const moveAction = (id: string, target: string, enable: boolean) => {
+    const sourceEnabled = enabled.some((item) => item.id === id);
+    if (sourceEnabled !== enable && ((enable && enabled.length >= 8) || (!enable && enabled.length === 1))) { setStatus({ text: enable ? "最多启用 8 个功能" : "至少保留一个启用的功能", error: true }); return; }
+    const nextEnabled = enabled.map((item) => item.id).filter((item) => item !== id);
+    const nextDisabled = disabled.map((item) => item.id).filter((item) => item !== id);
+    const destination = enable ? nextEnabled : nextDisabled;
+    const index = destination.indexOf(target);
+    destination.splice(index < 0 ? destination.length : index, 0, id);
+    void commit({ selectionActions: nextEnabled, selectionActionOrder: [...nextEnabled, ...nextDisabled] });
   };
-
-  const handleAddProvider = (tpl: { name: string; baseUrl: string; model: string }) => {
-    if (!settings) return;
-    const newId = `custom-${Date.now()}`;
-    const nextProvider: ProviderConfig = {
-      id: newId,
-      name: tpl.name,
-      baseUrl: tpl.baseUrl,
-      apiKey: "",
-      model: tpl.model,
-      isBuiltin: false,
-    };
-    const nextSettings = syncActiveFields(
-      { ...settings, providers: [...settings.providers, nextProvider] },
-      newId,
-    );
-    setSettings(nextSettings);
-    setFetchedModels([]);
-    setAddMenuOpen(false);
-    setStatusBanner({
-      type: "ok",
-      text: `已新建供应商「${tpl.name}」，填入 Base URL、API Key 和模型 ID 后点击底部「保存设置」即可使用。`,
-    });
-  };
-
-  const handleDeleteActiveProvider = () => {
-    if (!settings || !activeProvider || settings.providers.length <= 1) return;
-    const remaining = settings.providers.filter((p) => p.id !== activeProvider.id);
-    setFetchedModels([]);
-    setSettings(syncActiveFields({ ...settings, providers: remaining }, remaining[0].id));
-  };
-
-  const refreshAccessibility = async () => {
-    const trusted = await api.checkAccessibility(false);
-    setAxTrusted(trusted);
-    if (trusted) {
-      setStatusBanner({ type: "ok", text: "已获得 macOS 辅助功能权限，划词助手已就绪！" });
-    } else {
-      setStatusBanner({
-        type: "err",
-        text: "仍未检测到辅助功能权限。如刚升级过版本，请点击「重置旧记录」或在系统设置里先点「-」删除旧的划词助手后再点「+」重新添加。",
-      });
-    }
-  };
-
-  const handleResetAccessibility = async () => {
-    setResettingAx(true);
-    try {
-      await api.resetAccessibilityPermission();
-      setAxTrusted(false);
-      setStatusBanner({
-        type: "ok",
-        text: "已清除旧版本辅助功能记录并打开系统设置，请在列表中重新勾选或点击「+」添加划词助手。",
-      });
-    } catch (err) {
-      setStatusBanner({ type: "err", text: String(err) });
-    } finally {
-      setResettingAx(false);
-    }
-  };
-
-  const handleInstantToggleSelection = async () => {
-    if (!settings) return;
-    const next = !settings.selectionEnabled;
-    try {
-      const updated = await api.setSelectionEnabled(next);
-      setSettings(updated);
-      setStatusBanner({
-        type: "ok",
-        text: next
-          ? "已开启划词悬浮条显示（立即生效）。"
-          : "已关闭划词悬浮条显示（立即生效，弹窗助手快捷键仍可正常使用）。",
-      });
-    } catch (err) {
-      setStatusBanner({ type: "err", text: String(err) });
-    }
-  };
-
-  const handleFetchModels = async () => {
-    if (!settings) return;
-    setFetchingModels(true);
-    setStatusBanner(null);
-    try {
-      const ids = await api.fetchAvailableModels(settings.baseUrl, settings.apiKey);
-      setFetchedModels(ids);
-      setStatusBanner({
-        type: "ok",
-        text: `已从当前供应商拉取 ${ids.length} 个可用模型，点击下方标签即可填入。`,
-      });
-    } catch (err) {
-      setStatusBanner({ type: "err", text: String(err) });
-    } finally {
-      setFetchingModels(false);
-    }
-  };
-
-  const handleImportOpencode = async () => {
-    if (!settings) return;
-    try {
-      const key = await api.importOpencodeKey();
-      updateActiveProvider({
-        apiKey: key,
-        baseUrl: activeProvider?.baseUrl || "https://opencode.ai/inference/go/openai/v1",
-        model: activeProvider?.model || "deepseek-v4.1-flash",
-      });
-      setStatusBanner({
-        type: "ok",
-        text: "已从本机 OpenCode Go 导入 API Key（点击底部「保存设置」生效）。",
-      });
-    } catch (err) {
-      setStatusBanner({ type: "err", text: String(err) });
-    }
-  };
-
-  const handleTest = async () => {
-    if (!settings) return;
-    setTesting(true);
-    setStatusBanner(null);
-    try {
-      const msg = await api.testAiConnection(settings);
-      setStatusBanner({ type: "ok", text: msg });
-    } catch (err) {
-      setStatusBanner({ type: "err", text: String(err) });
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  const handleSave = async () => {
-    if (!settings) return;
-    setSaving(true);
-    setStatusBanner(null);
-    try {
-      const cleanedProviders = settings.providers.map((p) => ({
-        ...p,
-        name: p.name.trim() || "自定义供应商",
-        baseUrl: p.baseUrl.trim(),
-        apiKey: p.apiKey.trim(),
-        model: p.model.trim(),
-      }));
-      const synced = syncActiveFields(
-        {
-          ...settings,
-          providers: cleanedProviders,
-          blacklist: blacklistText
-            .split("\n")
-            .map((l) => l.trim())
-            .filter(Boolean),
-          whitelist: whitelistText
-            .split("\n")
-            .map((l) => l.trim())
-            .filter(Boolean),
-        },
-        settings.activeProviderId,
-      );
-      const saved = await api.saveSettings(synced);
-      setSettings(saved);
-      setStatusBanner({ type: "ok", text: "设置已保存并立即生效。" });
-    } catch (err) {
-      setStatusBanner({ type: "err", text: String(err) });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  if (!settings || !activeProvider) {
-    return (
-      <div className="w-full h-full flex items-center justify-center bg-[var(--surface)] text-[var(--text-muted)]">
-        加载中...
-      </div>
-    );
-  }
-
-  const isOpencodeProvider = activeProvider.baseUrl.toLowerCase().includes("opencode.ai");
-  const displayedModels =
-    fetchedModels.length > 0 ? fetchedModels : isOpencodeProvider ? OPENCODE_PRESET_MODELS : [];
-
-  return (
-    <div className="w-full h-full bg-[var(--surface)] text-[var(--text-primary)] flex flex-col overflow-hidden">
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[var(--accent)] text-white flex items-center justify-center">
-              <Sparkles className="w-4 h-4" />
-            </div>
-            <div>
-              <h1 className="text-[15px] font-semibold leading-tight">划词助手 偏好设置</h1>
-              <p className="text-[12px] text-[var(--text-muted)]">
-                轻量跨平台划词翻译 / 解释 & 桌面弹窗助手
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => void api.toggleQuickAsk()}
-            className="px-3 py-1.5 rounded-lg text-[12px] bg-[var(--surface-subtle)] border border-[var(--border-color)] hover:border-[var(--accent)] text-[var(--text-secondary)] cursor-pointer"
-          >
-            试一下弹窗助手
-          </button>
-        </div>
-
-        {/* Update Available Alert Banner (if found) */}
-        {availableUpdate && (
-          <div className="p-3.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/35 flex items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5 min-w-0">
-              <ArrowUpCircle className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <div className="text-[13px] font-semibold text-[var(--accent)]">
-                  发现新版本 v{availableUpdate.version}（当前 v{appVersion}）
-                </div>
-                {availableUpdate.body && (
-                  <p className="text-[12px] text-[var(--text-secondary)] mt-0.5 line-clamp-2 whitespace-pre-wrap">
-                    {availableUpdate.body}
-                  </p>
-                )}
-                {downloadProgress !== null && (
-                  <div className="mt-2 w-full h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
-                    <div
-                      className="h-full bg-[var(--accent)] transition-all duration-150"
-                      style={{ width: `${downloadProgress}%` }}
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleInstallUpdate()}
-              disabled={installingUpdate}
-              className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium hover:opacity-90 disabled:opacity-50 flex items-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              {installingUpdate && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>
-                {installingUpdate
-                  ? downloadProgress !== null
-                    ? `下载中 ${downloadProgress}%`
-                    : "更新中..."
-                  : "立即更新并重启"}
-              </span>
-            </button>
-          </div>
-        )}
-
-        {/* Top Instant Master Switch: Selection Floating Toolbar */}
-        <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-color)] flex items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <div
-              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                settings.selectionEnabled
-                  ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                  : "bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border-color)]"
-              }`}
-            >
-              <MousePointerClick className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-[13.5px] font-semibold">划词悬浮条显示</span>
-                <span
-                  className={`px-1.5 py-0.5 rounded text-[10.5px] font-medium ${
-                    settings.selectionEnabled
-                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                      : "bg-slate-500/15 text-[var(--text-muted)]"
-                  }`}
-                >
-                  {settings.selectionEnabled ? "已开启" : "已关闭"}
-                </span>
-              </div>
-              <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                {settings.selectionEnabled
-                  ? "鼠标划选文字松开后自动弹出「翻译 / 解释」悬浮条（点右侧开关可随时关闭，立即生效）"
-                  : "已暂停划词弹出，划选文字时不会显示悬浮条；桌面弹窗助手快捷键不受影响"}
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            role="switch"
-            aria-checked={settings.selectionEnabled}
-            onClick={() => void handleInstantToggleSelection()}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-              settings.selectionEnabled ? "bg-[var(--accent)]" : "bg-slate-400/50 dark:bg-zinc-600"
-            }`}
-            title={settings.selectionEnabled ? "点击关闭划词悬浮条" : "点击开启划词悬浮条"}
-          >
-            <span
-              className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow transition-transform ${
-                settings.selectionEnabled ? "translate-x-5.5" : "translate-x-1"
-              }`}
-            />
-          </button>
-        </div>
-
-        <section className="space-y-3">
-          <h2 className="text-[13px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">工具栏</h2>
-          <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-color)] space-y-3">
-            <label className="flex items-center justify-between cursor-pointer">
-              <div>
-                <div className="text-[13px] font-medium">紧凑模式</div>
-                <div className="text-[11.5px] text-[var(--text-muted)]">仅显示功能图标，节省屏幕空间</div>
-              </div>
-              <input type="checkbox" checked={settings.toolbarCompact} onChange={(e) => setSettings({ ...settings, toolbarCompact: e.target.checked })} className="w-4 h-4 accent-[var(--accent)] cursor-pointer" />
-            </label>
-            <div className="h-px bg-[var(--border-color)]" />
-            <div>
-              <div className="text-[13px] font-medium mb-2">显示功能</div>
-              <div className="grid grid-cols-2 gap-2">
-                {[["translate", "翻译"], ["explain", "解释"], ["ask", "问 AI"], ["copy", "复制"]].map(([id, label]) => (
-                  <label key={id} className="flex items-center gap-2 text-[12px] cursor-pointer">
-                    <input type="checkbox" checked={settings.selectionActions.includes(id)} onChange={(e) => setSettings({ ...settings, selectionActions: e.target.checked ? [...settings.selectionActions, id] : settings.selectionActions.filter((action) => action !== id) })} className="w-4 h-4 accent-[var(--accent)]" />
-                    {label}
-                  </label>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* macOS Accessibility Card */}
-        {platform === "macos" && (
-          <div
-            className={`p-3.5 rounded-xl border flex items-start justify-between gap-3 ${
-              axTrusted
-                ? "bg-emerald-500/8 border-emerald-500/25"
-                : "bg-amber-500/10 border-amber-500/30"
-            }`}
-          >
-            <div className="flex items-start gap-2.5">
-              {axTrusted ? (
-                <ShieldCheck className="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" />
-              ) : (
-                <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-              )}
-              <div>
-                <div className="text-[13px] font-medium">
-                  {axTrusted ? "macOS 辅助功能权限已开启" : "需要开启 macOS 辅助功能权限"}
-                </div>
-                <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                  {axTrusted
-                    ? "系统级划词监听已授权。"
-                    : "划词检测需要在「系统设置 → 隐私与安全性 → 辅助功能」中授权划词助手。若更新版本后原开关失效，请点击右侧「重置旧记录」清除旧签名缓存后重新勾选（无需重启）。"}
-                </p>
-              </div>
-            </div>
-            {!axTrusted && (
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => void handleResetAccessibility()}
-                  disabled={resettingAx}
-                  className="px-2.5 py-1.5 rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-color)] hover:border-[var(--accent)] text-[12px] font-medium cursor-pointer disabled:opacity-50"
-                  title="清除旧版本残留的辅助功能记录并重新打开系统设置"
-                >
-                  {resettingAx ? "重置中..." : "重置旧记录"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void api.openAccessibilitySettings()}
-                  className="px-2.5 py-1.5 rounded-lg bg-amber-500 text-white text-[12px] font-medium hover:opacity-90 cursor-pointer"
-                >
-                  去开启
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void refreshAccessibility()}
-                  className="p-1.5 rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-color)] hover:border-[var(--accent)] cursor-pointer"
-                  title="重新检测"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Section 1: Multi-Provider & Custom Model ID */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-[13px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
-            功能 · 模型供应商（支持自定义）
-            </h2>
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setAddMenuOpen((v) => !v)}
-                className="px-2.5 py-1 rounded-lg text-[12px] font-medium bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90 flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>添加自定义供应商</span>
-              </button>
-
-              {addMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-48 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-color)] shadow-lg py-1 z-20">
-                  {PROVIDER_TEMPLATES.map((tpl) => (
-                    <button
-                      key={tpl.name}
-                      type="button"
-                      onClick={() => handleAddProvider(tpl)}
-                      className="w-full px-3 py-1.5 text-left text-[12.5px] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] cursor-pointer"
-                    >
-                      {tpl.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Provider Switcher Tabs */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {settings.providers.map((p) => {
-              const active = p.id === activeProvider.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => handleSelectProvider(p.id)}
-                  className={`px-3 py-1.5 rounded-lg text-[12.5px] font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-                    active
-                      ? "bg-[var(--accent)] text-white shadow-xs"
-                      : "bg-[var(--surface-subtle)] border border-[var(--border-color)] text-[var(--text-secondary)] hover:border-[var(--accent)]"
-                  }`}
-                >
-                  <span>{p.name || "未命名供应商"}</span>
-                  {active && <span className="text-[10px] opacity-85">当前使用</span>}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-color)] space-y-3">
-            <div className="flex items-end justify-between gap-3">
-              <div className="flex-1">
-                <label className="block text-[12px] text-[var(--text-secondary)] mb-1">
-                  供应商名称
-                </label>
-                <input
-                  type="text"
-                  value={activeProvider.name}
-                  onChange={(e) => updateActiveProvider({ name: e.target.value })}
-                  placeholder="例如：DeepSeek / OpenAI / 公司中转站"
-                  className="w-full h-8.5 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] focus:border-[var(--accent)] outline-none text-[12.5px] select-text"
-                />
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                {isOpencodeProvider && (
-                  <button
-                    type="button"
-                    onClick={() => void handleImportOpencode()}
-                    className="h-8.5 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] hover:border-[var(--accent)] text-[12px] text-[var(--accent)] flex items-center gap-1 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>导入 OpenCode Key</span>
-                  </button>
-                )}
-                {settings.providers.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={handleDeleteActiveProvider}
-                    className="h-8.5 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] hover:border-red-500/40 hover:text-red-500 text-[12px] text-[var(--text-secondary)] flex items-center gap-1 cursor-pointer"
-                    title="删除当前供应商"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>删除</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[12px] text-[var(--text-secondary)] mb-1">
-                API Base URL（OpenAI 兼容接口，需包含 /v1）
-              </label>
-              <input
-                type="text"
-                value={activeProvider.baseUrl}
-                onChange={(e) => updateActiveProvider({ baseUrl: e.target.value })}
-                placeholder="https://api.openai.com/v1"
-                className="w-full h-8.5 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] focus:border-[var(--accent)] outline-none text-[12px] font-mono select-text"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[12px] text-[var(--text-secondary)] mb-1">
-                  API Key（本地模型如 Ollama 可留空）
-                </label>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type={showKey ? "text" : "password"}
-                    value={activeProvider.apiKey}
-                    onChange={(e) => updateActiveProvider({ apiKey: e.target.value })}
-                    placeholder="sk-..."
-                    className="flex-1 h-8.5 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] focus:border-[var(--accent)] outline-none text-[12px] font-mono select-text"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey((v) => !v)}
-                    className="w-8.5 h-8.5 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer shrink-0"
-                  >
-                    {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[12px] text-[var(--text-secondary)] mb-1">
-                  模型 ID（可手动输入任意模型）
-                </label>
-                <input
-                  type="text"
-                  value={activeProvider.model}
-                  onChange={(e) => updateActiveProvider({ model: e.target.value })}
-                  placeholder="例如 deepseek-v4.1-flash / gpt-4o"
-                  className="w-full h-8.5 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] focus:border-[var(--accent)] outline-none text-[12px] font-mono select-text"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2 pt-0.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11.5px] text-[var(--text-muted)]">
-                  {fetchedModels.length > 0
-                    ? `已拉取 ${fetchedModels.length} 个模型（点击填入）：`
-                    : displayedModels.length > 0
-                      ? "常用模型预设（也可在上方直接输入任意模型 ID）："
-                      : "点击右侧拉取模型列表，或直接手动输入模型 ID："}
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => void handleFetchModels()}
-                    disabled={fetchingModels}
-                    className="px-2.5 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] hover:border-[var(--accent)] text-[11.5px] flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                    title="从接口实时拉取可用模型 ID 列表"
-                  >
-                    {fetchingModels ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <ListFilter className="w-3 h-3" />
-                    )}
-                    <span>拉取模型列表</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleTest()}
-                    disabled={testing}
-                    className="px-2.5 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] hover:border-[var(--accent)] text-[11.5px] flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                  >
-                    {testing && <Loader2 className="w-3 h-3 animate-spin" />}
-                    <span>测试连接</span>
-                  </button>
-                </div>
-              </div>
-
-              {displayedModels.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1 max-h-24 overflow-y-auto pr-1">
-                  {displayedModels.map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => updateActiveProvider({ model: m })}
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-mono cursor-pointer transition-colors ${
-                        activeProvider.model === m
-                          ? "bg-[var(--accent)] text-white"
-                          : "bg-[var(--surface)] border border-[var(--border-color)] text-[var(--text-secondary)] hover:border-[var(--accent)]"
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </section>
-
-        {/* Section 1.5: Reasoning / Thinking Strength per Task */}
-        <section className="space-y-3">
-          <h2 className="text-[13px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
-            功能 · 按场景设置模型思考强度
-          </h2>
-
-          <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-color)] space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="text-[13px] font-medium">划词翻译</div>
-                <div className="text-[11.5px] text-[var(--text-muted)]">
-                  建议关闭思考（none），直出译文、响应最快且节省额度
-                </div>
-              </div>
-              <select
-                value={settings.translateReasoningEffort || "none"}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    translateReasoningEffort: e.target.value as ReasoningEffort,
-                  })
-                }
-                className="h-8 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] text-[12.5px] outline-none cursor-pointer shrink-0"
-              >
-                {REASONING_EFFORT_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="h-px bg-[var(--border-color)]" />
-
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="text-[13px] font-medium">划词解释</div>
-                <div className="text-[11.5px] text-[var(--text-muted)]">
-                  解释词汇、长难句或代码时使用的默认思考强度（浮窗内也可临时切换）
-                </div>
-              </div>
-              <select
-                value={settings.explainReasoningEffort || "low"}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    explainReasoningEffort: e.target.value as ReasoningEffort,
-                  })
-                }
-                className="h-8 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] text-[12.5px] outline-none cursor-pointer shrink-0"
-              >
-                {REASONING_EFFORT_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="h-px bg-[var(--border-color)]" />
-
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="text-[13px] font-medium">桌面弹窗助手（Quick Ask）</div>
-                <div className="text-[11.5px] text-[var(--text-muted)]">
-                  全局快捷键唤起提问时的默认思考强度（弹窗顶部也可随时切换）
-                </div>
-              </div>
-              <select
-                value={settings.quickAskReasoningEffort || "medium"}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    quickAskReasoningEffort: e.target.value as ReasoningEffort,
-                  })
-                }
-                className="h-8 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] text-[12.5px] outline-none cursor-pointer shrink-0"
-              >
-                {REASONING_EFFORT_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </section>
-
-        {/* Section 2: Quick Ask Shortcut & General */}
-        <section className="space-y-3">
-          <h2 className="text-[13px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
-            功能窗口 · 桌面弹窗助手
-          </h2>
-
-          <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-color)] space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="text-[13px] font-medium">弹窗助手全局快捷键</div>
-                <div className="text-[11.5px] text-[var(--text-muted)]">
-                  点击右侧按钮后直接按下新组合键即可立即生效（默认 {platform === "macos" ? "⌥ Space" : "Alt+Space"}）
-                </div>
-              </div>
-              <button
-                ref={shortcutButtonRef}
-                type="button"
-                disabled={savingShortcut}
-                onClick={() => setRecordingShortcut((prev) => !prev)}
-                className={`h-8 px-3 rounded-lg border text-[12px] font-mono flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50 ${
-                  recordingShortcut
-                    ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]"
-                    : "bg-[var(--surface)] border-[var(--border-color)] hover:border-[var(--accent)] text-[var(--text-primary)]"
-                }`}
-              >
-                {savingShortcut ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Keyboard className="w-3.5 h-3.5" />
-                )}
-                <span>
-                  {recordingShortcut
-                    ? recordingPreview || "按下组合键（Esc 取消）"
-                    : formatShortcutForDisplay(settings.quickAskShortcut, platform)}
-                </span>
-              </button>
-            </div>
-
-            <div className="h-px bg-[var(--border-color)]" />
-
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-[13px] font-medium">默认翻译目标语言</div>
-                <div className="text-[11.5px] text-[var(--text-muted)]">
-                  「智能中英」：外语自动译成中文，中文自动译成英文
-                </div>
-              </div>
-              <select
-                value={settings.translateTargetLang}
-                onChange={(e) => setSettings({ ...settings, translateTargetLang: e.target.value })}
-                className="h-8 px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] text-[12.5px] outline-none cursor-pointer"
-              >
-                <option value="zh-CN">智能中英（推荐）</option>
-                <option value="en">英文</option>
-                <option value="ja">日文</option>
-              </select>
-            </div>
-
-            <label className="flex items-center justify-between cursor-pointer">
-              <div>
-                <div className="text-[13px] font-medium">显示模型思考过程（如模型返回）</div>
-                <div className="text-[11.5px] text-[var(--text-muted)]">
-                  关闭时界面更清爽，仅展示最终回答
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.showReasoning}
-                onChange={(e) => setSettings({ ...settings, showReasoning: e.target.checked })}
-                className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
-              />
-            </label>
-
-            <label className="flex items-center justify-between cursor-pointer">
-              <div>
-                <div className="text-[13px] font-medium">开机自动启动</div>
-                <div className="text-[11.5px] text-[var(--text-muted)]">
-                  静默常驻菜单栏/系统托盘，随手可用
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.launchAtLogin}
-                onChange={(e) => setSettings({ ...settings, launchAtLogin: e.target.checked })}
-                className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
-              />
-            </label>
-
-          </div>
-        </section>
-
-        <section className="space-y-3">
-          <h2 className="text-[13px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">高级 · 应用筛选</h2>
-          <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-color)] space-y-3">
-            <div>
-              <div className="text-[13px] font-medium mb-2">划词助手生效范围</div>
-              <div className="flex flex-wrap gap-4">
-                {[["off", "关闭"], ["whitelist", "白名单"], ["blacklist", "黑名单"]].map(([mode, label]) => (
-                  <label key={mode} className="flex items-center gap-2 text-[12px] cursor-pointer">
-                    <input type="radio" name="selection-filter-mode" value={mode} checked={settings.selectionFilterMode === mode} onChange={() => setSettings({ ...settings, selectionFilterMode: mode as AppSettings["selectionFilterMode"] })} className="accent-[var(--accent)]" />
-                    {label}
-                  </label>
-                ))}
-              </div>
-              <p className="text-[11.5px] text-[var(--text-muted)] mt-1">{settings.selectionFilterMode === "off" ? "所有应用均可使用划词助手。" : settings.selectionFilterMode === "whitelist" ? "仅在名单中的应用中启用。" : "在名单中的应用中禁用。"}</p>
-            </div>
-            {settings.selectionFilterMode !== "off" && (
-              <div>
-                <label className="block text-[12px] text-[var(--text-secondary)] mb-1">
-                  {settings.selectionFilterMode === "whitelist" ? "允许使用的应用" : "忽略的应用"}（每行一个：{platform === "macos" ? "Bundle ID，如 com.apple.finder" : "进程名，如 explorer.exe"}）
-                </label>
-                <textarea rows={4} value={settings.selectionFilterMode === "whitelist" ? whitelistText : blacklistText} onChange={(e) => settings.selectionFilterMode === "whitelist" ? setWhitelistText(e.target.value) : setBlacklistText(e.target.value)} className="w-full p-2 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] focus:border-[var(--accent)] outline-none text-[12px] font-mono select-text" />
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* Section 3: Auto-Updater */}
-        <section className="space-y-3">
-          <h2 className="text-[13px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
-            高级 · 版本与自动更新
-          </h2>
-
-          <div className="p-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-color)] space-y-2">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="text-[13px] font-medium">
-                  划词助手 v{appVersion}
-                </div>
-                <div className="text-[11.5px] text-[var(--text-muted)]">
-                  更新源：GitHub Releases（que2333/Highlight-Assistant）· 支持启动静默检查与一键热更新
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => void runUpdateCheck(false)}
-                disabled={checkingUpdate || installingUpdate}
-                className="h-8 px-3 rounded-lg bg-[var(--surface)] border border-[var(--border-color)] hover:border-[var(--accent)] text-[12px] flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
-              >
-                {checkingUpdate ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="w-3.5 h-3.5" />
-                )}
-                <span>检查更新</span>
-              </button>
-            </div>
-            {updateStatusText && (
-              <p className="text-[12px] text-[var(--text-secondary)] pt-1">{updateStatusText}</p>
-            )}
-            {availableUpdate && (
-              <div className="pt-2 mt-1 border-t border-[var(--border-color)] flex items-center justify-between gap-3">
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="text-[12.5px] font-semibold text-[var(--accent)] flex items-center gap-1.5">
-                    <ArrowUpCircle className="w-4 h-4 shrink-0" />
-                    <span>
-                      v{availableUpdate.version} 可用（当前 v{appVersion}）
-                    </span>
-                  </div>
-                  {availableUpdate.body && (
-                    <p className="text-[11.5px] text-[var(--text-secondary)] whitespace-pre-wrap line-clamp-3">
-                      {availableUpdate.body}
-                    </p>
-                  )}
-                  {downloadProgress !== null && (
-                    <div className="pt-1">
-                      <div className="w-full h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
-                        <div
-                          className="h-full bg-[var(--accent)] transition-all duration-150"
-                          style={{ width: `${downloadProgress}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleInstallUpdate()}
-                  disabled={installingUpdate}
-                  className="h-8 px-3 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium hover:opacity-90 disabled:opacity-50 flex items-center gap-1.5 shrink-0 cursor-pointer"
-                >
-                  {installingUpdate ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Download className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {installingUpdate
-                      ? downloadProgress !== null
-                        ? `下载中 ${downloadProgress}%`
-                        : "更新中..."
-                      : "立即更新并重启"}
-                  </span>
-                </button>
-              </div>
-            )}
-          </div>
-        </section>
-
-        {statusBanner && (
-          <div
-            className={`px-3 py-2 rounded-xl text-[12.5px] flex items-center gap-2 select-text ${
-              statusBanner.type === "ok"
-                ? "bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400"
-                : "bg-red-500/10 border border-red-500/25 text-red-500"
-            }`}
-          >
-            {statusBanner.type === "ok" ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-            ) : (
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-            )}
-            <span>{statusBanner.text}</span>
-          </div>
-        )}
-      </div>
-
-      {/* Footer Save Bar */}
-      <div className="px-5 py-3 border-t border-[var(--border-color)] bg-[var(--surface-elevated)] flex items-center justify-between shrink-0">
-        <span className="text-[11.5px] text-[var(--text-muted)]">
-          划词助手 v{appVersion} · {activeProvider.name} / {activeProvider.model || "未设模型"}
-        </span>
-        <button
-          type="button"
-          onClick={() => void handleSave()}
-          disabled={saving}
-          className="h-8.5 px-4 rounded-xl bg-[var(--accent)] text-white text-[12.5px] font-medium hover:opacity-90 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
-        >
-          {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-          <span>保存设置</span>
-        </button>
-      </div>
+  const actionRow = (action: typeof actions[number], enable: boolean, index: number, group: typeof actions) => <div className="action-row" key={action.id} draggable data-disabled={!enable} data-dragging={draggedId === action.id} data-drop={dropId === action.id}
+    onDragStart={(event) => { event.dataTransfer.setData("text/plain", action.id); event.dataTransfer.effectAllowed = "move"; setDraggedId(action.id); }}
+    onDragEnd={() => { setDraggedId(null); setDropId(null); }} onDragOver={(event) => { event.preventDefault(); setDropId(action.id); }}
+    onDrop={(event) => { event.preventDefault(); const id = event.dataTransfer.getData("text/plain"); if (actions.some((item) => item.id === id) && id !== action.id) moveAction(id, action.id, enable); setDraggedId(null); setDropId(null); }}>
+    <GripVertical size={16} aria-hidden="true" className="text-[var(--text-muted)]" /><action.icon size={18} className="action-row-icon" /><span className="action-row-name">{action.name}</span>
+    <div className="action-row-ops">
+      <button className="cs-icon-button" title="上移" aria-label={`上移${action.name}`} disabled={index === 0} onClick={() => moveAction(action.id, group[index - 1].id, enable)}><ArrowUp size={14} /></button>
+      <button className="cs-icon-button" title="下移" aria-label={`下移${action.name}`} disabled={index === group.length - 1} onClick={() => moveAction(action.id, group[index + 2]?.id ?? "", enable)}><ArrowDown size={14} /></button>
+      {settings.customActions.some((item) => item.id === action.id) && <>
+        <button className="cs-icon-button" aria-label={`编辑${action.name}`} onClick={() => { setEditingAction(settings.customActions.find((item) => item.id === action.id)!); setDialog("action"); }}><Pencil size={14} /></button>
+        <button className="cs-icon-button danger" aria-label={`删除${action.name}`} disabled={enable && enabled.length === 1} onClick={() => void commit({ customActions: settings.customActions.filter((item) => item.id !== action.id), selectionActions: settings.selectionActions.filter((id) => id !== action.id), selectionActionOrder: settings.selectionActionOrder.filter((id) => id !== action.id) })}><Trash2 size={14} /></button>
+      </>}
+      {action.id === "search" && <button className="cs-icon-button" aria-label="搜索设置" onClick={() => { setSearchUrl(settings.searchUrl); setDialog("search"); }}><Settings2 size={14} /></button>}
+      <button className="cs-icon-button" title={enable ? "禁用" : "启用"} aria-label={`${enable ? "禁用" : "启用"}${action.name}`} onClick={() => toggleAction(action.id, !enable)}>{enable ? <X size={14} /> : <Plus size={14} />}</button>
     </div>
-  );
+  </div>;
+  const effortSelect = (field: "translateReasoningEffort" | "explainReasoningEffort" | "quickAskReasoningEffort", label: string) => <SettingRow title={label}><select aria-label={label} className="cs-select" value={settings[field]} onChange={(event) => void commit({ [field]: event.target.value as ReasoningEffort })}>{REASONING_EFFORT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></SettingRow>;
+
+  return <main className="settings-page"><div className="settings-column">
+    <section className="setting-group"><header className="setting-group-title"><div className="setting-header"><h1>划词助手</h1><a className="cs-link" href="https://github.com/que2333/Highlight-Assistant/issues" target="_blank" rel="noreferrer" onClick={(event) => { event.preventDefault(); void api.openExternal(event.currentTarget.href).catch((error) => setStatus({ text: String(error), error: true })); }}>FAQ &amp; 反馈</a></div><div className="settings-enable"><span>启用</span><Switch label="启用划词助手" checked={settings.selectionEnabled} onChange={(value) => void commit({ selectionEnabled: value, autoPopupOnSelect: true })} /></div></header>{!settings.selectionEnabled && <div className="toolbar-preview"><SelectionToolbar actions={enabled} compact={settings.toolbarCompact} onAction={() => setStatus({ text: "划词助手已关闭，启用后可使用工具栏。" })} /></div>}</section>
+    {platform === "macos" && !trusted && <section className="setting-group cs-fields"><p>请授予辅助功能权限，以便获取选中文本。</p><div className="cs-input-row"><button className="cs-button" onClick={() => void api.openAccessibilitySettings()}>打开系统设置</button><button className="cs-button" onClick={() => void api.resetAccessibilityPermission().catch((error) => setStatus({ text: String(error), error: true }))}>重置旧记录</button></div></section>}
+    {settings.selectionEnabled && <><SettingGroup title="工具栏">
+      <SettingRow title="取词方式" description="选中文本后显示工具栏，或使用按键主动触发。快捷键仅在启用划词助手时生效。"><RadioOptions label="取词方式" value={settings.selectionTriggerMode} options={[{ value: "selected", label: "选中即显示" }, ...(platform === "windows" ? [{ value: "ctrlkey" as const, label: "按下 Ctrl 键" }] : []), { value: "shortcut", label: "快捷键" }]} onChange={(value) => void commit({ selectionTriggerMode: value })} /></SettingRow>
+      {settings.selectionTriggerMode === "shortcut" && <SettingRow title="取词快捷键"><button className="cs-button cs-mono" onClick={() => setDialog("selection-shortcut")}>{settings.selectionShortcut}</button></SettingRow>}
+      <SettingRow title="简洁模式" description="工具栏仅显示功能图标，隐藏文字标签。"><Switch label="简洁模式" checked={settings.toolbarCompact} onChange={(value) => void commit({ toolbarCompact: value })} /></SettingRow>
+    </SettingGroup>
+    <SettingGroup title="功能窗口">
+      <SettingRow title="跟随工具栏" description="功能窗口显示在划词位置附近，关闭后显示在屏幕中央。"><Switch label="跟随工具栏" checked={settings.followToolbar} onChange={(value) => void commit({ followToolbar: value })} /></SettingRow>
+      <SettingRow title="记住窗口大小" description="保留上次调整的功能窗口大小；关闭后每次打开恢复默认大小。"><Switch label="记住窗口大小" checked={settings.rememberWindowSize} onChange={(value) => void commit({ rememberWindowSize: value })} /></SettingRow>
+      <SettingRow title="自动关闭" description="窗口失去焦点后自动隐藏；已置顶的窗口不受影响。"><Switch label="自动关闭" checked={settings.autoClose} onChange={(value) => void commit({ autoClose: value })} /></SettingRow>
+      <SettingRow title="自动置顶" description="新打开的功能窗口自动置顶。"><Switch label="自动置顶" checked={settings.autoPin} onChange={(value) => void commit({ autoPin: value })} /></SettingRow>
+      <SettingRow title="透明度"><output className="opacity-value">{settings.windowOpacity}%</output><input className="cs-range" aria-label="功能窗口透明度" type="range" min={20} max={100} value={settings.windowOpacity} onChange={(event) => void commit({ windowOpacity: Number(event.target.value) })} /></SettingRow>
+    </SettingGroup>
+    <SettingGroup title="功能" action={<div className="cs-input-row"><button className="cs-icon-button" aria-label="重置功能" title="重置功能" onClick={() => setDialog("reset")}><RotateCcw size={16} /></button><button className="cs-icon-button" aria-label="添加功能" title="添加功能" onClick={() => { setEditingAction(null); setDialog("action"); }}><Plus size={18} /></button></div>}>
+      <SettingRow title="默认模型"><span className="model-name" title={provider?.model}>{provider?.model || "未设置"}</span><button className="cs-icon-button" aria-label="配置默认模型" onClick={() => setDialog("providers")}><ChevronRight size={16} /></button></SettingRow>
+      <SettingRow title="翻译模型" description="可单独指定翻译模型；未指定时使用默认模型。"><select className="cs-select" aria-label="翻译模型" value={settings.translateProviderId} onChange={(event) => void commit({ translateProviderId: event.target.value })}><option value="">默认模型</option>{settings.providers.map((item) => <option key={item.id} value={item.id}>{item.name} / {item.model}</option>)}</select><button className="cs-icon-button" aria-label="模型与推理设置" onClick={() => setDialog("models")}><Settings2 size={14} /></button></SettingRow>
+      <div className="toolbar-preview"><SelectionToolbar actions={enabled} compact={settings.toolbarCompact} onAction={(id) => { const item = actions.find((action) => action.id === id); setStatus({ text: `预览：${item?.name}。在其他应用选中文字后即可使用。` }); }} /></div>
+      <div className="action-list" aria-label="已启用功能">{enabled.map((action, index) => actionRow(action, true, index, enabled))}</div>
+      <div className="action-divider" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const id = event.dataTransfer.getData("text/plain"); if (actions.some((item) => item.id === id)) moveAction(id, "", false); setDraggedId(null); setDropId(null); }}>拖动功能到上方启用，下方禁用<Help text="拖动调整顺序；最多启用 8 个功能。也可使用每行的上下移动和启用按钮。" /></div>
+      <div className="action-list" aria-label="已禁用功能">{disabled.map((action, index) => actionRow(action, false, index, disabled))}</div>
+      {!disabled.length && <p className="cs-empty">所有功能均已启用</p>}
+    </SettingGroup>
+    <SettingGroup title="高级"><SettingRow title="过滤模式" description="使用应用黑名单或白名单控制划词助手的生效范围。"><RadioOptions label="过滤模式" value={settings.selectionFilterMode} options={[{ value: "off", label: "关闭" }, { value: "whitelist", label: "白名单" }, { value: "blacklist", label: "黑名单" }]} onChange={(value) => void commit({ selectionFilterMode: value })} />{settings.selectionFilterMode !== "off" && <button className="cs-icon-button" aria-label="编辑过滤列表" onClick={() => setDialog("filter")}><Pencil size={14} /></button>}</SettingRow></SettingGroup>
+    </>}
+    <SettingGroup title="应用设置">
+      <SettingRow title="快捷问答" description="使用全局快捷键打开独立的 AI 对话窗口。"><button className="cs-button cs-mono" onClick={() => setDialog("quick-shortcut")}>{settings.quickAskShortcut}</button></SettingRow>
+      <SettingRow title="开机启动"><Switch label="开机启动" checked={settings.launchAtLogin} onChange={(value) => void commit({ launchAtLogin: value })} /></SettingRow>
+      <SettingRow title="模型服务"><button className="cs-button" onClick={() => setDialog("providers")}>管理供应商<ChevronRight size={14} /></button></SettingRow>
+      <SettingRow title="版本"><span className="cs-field-hint">v{version}</span><button className="cs-button" disabled={checking} onClick={() => void checkUpdate()}>{checking && <Loader2 size={13} className="animate-spin" />}检查更新</button></SettingRow>
+      {updateText && <p role="status" className="cs-field-hint mt-3" style={{ overflowWrap: "anywhere" }}>{updateText}</p>}
+      {updateVersion && <button className="cs-button mt-3" disabled={installing} onClick={() => { setInstalling(true); let downloaded = 0; let total = 0; void updateRef.current?.downloadAndInstall((event) => { if (event.event === "Started") total = event.data.contentLength ?? 0; if (event.event === "Progress") { downloaded += event.data.chunkLength; if (total) setProgress(Math.round(downloaded / total * 100)); } }).then(() => relaunch()).catch((error) => { setInstalling(false); setUpdateText(String(error)); }); }}>{installing ? `下载中 ${progress}%` : `安装 v${updateVersion}`}</button>}
+    </SettingGroup>
+    <footer className="settings-footnote"><span>划词助手</span><span>设置自动保存</span></footer>
+  </div>
+  {status && <div className="settings-status" role={status.error ? "alert" : "status"} data-error={status.error}>{!status.error && <Check size={14} />}<span>{status.text}</span><button className="cs-icon-button" aria-label="关闭提示" onClick={() => setStatus(null)}><X size={12} /></button></div>}
+  {dialog === "providers" && <ProviderDialog settings={settings} onSave={commit} onClose={() => setDialog(null)} />}
+  {dialog === "filter" && settings.selectionFilterMode !== "off" && <FilterDialog mode={settings.selectionFilterMode} values={settings[settings.selectionFilterMode]} onSave={(values) => commit({ [settings.selectionFilterMode]: values })} onClose={() => setDialog(null)} />}
+  {dialog === "action" && <ActionDialog action={editingAction} settings={settings} onClose={() => setDialog(null)} onSave={(action) => commit({ customActions: [...settings.customActions.filter((item) => item.id !== action.id), action], selectionActionOrder: settings.selectionActionOrder.includes(action.id) ? settings.selectionActionOrder : [...settings.selectionActionOrder, action.id] })} />}
+  {(dialog === "quick-shortcut" || dialog === "selection-shortcut") && <ShortcutDialog title={dialog === "quick-shortcut" ? "快捷问答快捷键" : "取词快捷键"} value={dialog === "quick-shortcut" ? settings.quickAskShortcut : settings.selectionShortcut} onSave={(value) => commit(dialog === "quick-shortcut" ? { quickAskShortcut: value } : { selectionShortcut: value })} onClose={() => setDialog(null)} />}
+  {dialog === "search" && <Modal title="搜索设置" onClose={() => setDialog(null)} footer={<><button className="cs-button" onClick={() => setDialog(null)}>取消</button><button className="cs-button cs-button-primary" disabled={!/^https?:\/\//.test(searchUrl) || !searchUrl.includes("{{text}}") } onClick={() => void commit({ searchUrl }).then((saved) => { if (saved) setDialog(null); })}>确定</button></>}><label className="cs-field">搜索地址<input className="cs-input" value={searchUrl} onChange={(event) => setSearchUrl(event.target.value)} /><span className="cs-field-hint">使用 HTTP(S) 地址，并以 {"{{text}}"} 代表搜索关键词。</span></label></Modal>}
+  {dialog === "reset" && <Modal title="重置功能" onClose={() => setDialog(null)} footer={<><button className="cs-button" onClick={() => setDialog(null)}>取消</button><button className="cs-button cs-button-primary" onClick={() => void commit({ selectionActions: ["explain", "translate", "search", "copy"], selectionActionOrder: DEFAULT_ACTION_ORDER, customActions: [] }).then((saved) => { if (saved) setDialog(null); })}>重置</button></>}><p>恢复默认功能与顺序，并删除所有自定义功能？模型服务和其他设置会保留。</p></Modal>}
+  {dialog === "models" && <Modal title="模型设置" onClose={() => setDialog(null)}><div className="cs-fields"><SettingRow title="目标语言"><select className="cs-select" aria-label="默认目标语言" value={settings.translateTargetLang} onChange={(event) => void commit({ translateTargetLang: event.target.value })}><option value="zh-CN">中文（简体）</option><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option><option value="fr">法语</option></select></SettingRow>{effortSelect("translateReasoningEffort", "翻译思考强度")}{effortSelect("explainReasoningEffort", "其他功能思考强度")}{effortSelect("quickAskReasoningEffort", "快捷问答思考强度")}<SettingRow title="显示思考过程"><Switch label="显示思考过程" checked={settings.showReasoning} onChange={(value) => void commit({ showReasoning: value })} /></SettingRow></div></Modal>}
+  </main>;
 }

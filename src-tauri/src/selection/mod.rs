@@ -44,6 +44,7 @@ pub struct SelectionRuntime {
     pub blacklist: RwLock<Vec<String>>,
     pub whitelist: RwLock<Vec<String>>,
     pub filter_mode: RwLock<String>,
+    pub trigger_mode: RwLock<String>,
     pub last_selection: RwLock<Option<SelectionPayload>>,
     pub toolbar_rect: RwLock<ToolbarRect>,
     pub dismiss_epoch: AtomicU64,
@@ -58,6 +59,7 @@ pub fn init(
     blacklist: Vec<String>,
     whitelist: Vec<String>,
     filter_mode: String,
+    trigger_mode: String,
 ) -> bool {
     let _ = RUNTIME.set(SelectionRuntime {
         app,
@@ -72,12 +74,14 @@ pub fn init(
         ),
         whitelist: RwLock::new(normalize_filter_list(whitelist)),
         filter_mode: RwLock::new(normalize_filter_mode(&filter_mode)),
+        trigger_mode: RwLock::new(trigger_mode.clone()),
         last_selection: RwLock::new(None),
         toolbar_rect: RwLock::new(ToolbarRect::default()),
         dismiss_epoch: AtomicU64::new(0),
     });
 
     set_enabled(enabled, auto_popup);
+    update_trigger_mode(&trigger_mode);
 
     #[cfg(target_os = "macos")]
     {
@@ -102,11 +106,36 @@ pub fn set_enabled(enabled: bool, auto_popup: bool) {
         }
     }
 
-    let monitor_active = enabled && auto_popup;
+    let monitor_active = enabled;
     #[cfg(target_os = "macos")]
     macos::set_enabled(monitor_active);
     #[cfg(target_os = "windows")]
     windows::set_enabled(monitor_active);
+    #[cfg(target_os = "macos")]
+    macos::set_automatic(automatic_selection());
+}
+
+pub fn update_trigger_mode(mode: &str) {
+    if let Some(rt) = RUNTIME.get() { *rt.trigger_mode.write() = mode.to_string(); hide_toolbar(&rt.app); }
+    #[cfg(target_os = "macos")]
+    macos::set_automatic(automatic_selection());
+}
+
+pub fn automatic_selection() -> bool {
+    RUNTIME.get().map(|rt| *rt.auto_popup.read() && rt.trigger_mode.read().as_str() == "selected").unwrap_or(false)
+}
+
+#[cfg(target_os = "windows")]
+pub fn ctrl_selection() -> bool {
+    RUNTIME.get().map(|rt| rt.trigger_mode.read().as_str() == "ctrlkey").unwrap_or(false)
+}
+
+pub fn capture_selection() {
+    if !RUNTIME.get().map(|rt| *rt.enabled.read()).unwrap_or(false) { return; }
+    #[cfg(target_os = "windows")]
+    windows::capture_selection();
+    #[cfg(target_os = "macos")]
+    macos::capture_selection();
 }
 
 pub fn update_blacklist(list: Vec<String>) {
@@ -262,7 +291,7 @@ pub fn handle_text_selected(text: String, x: f64, y: f64, app_id: String) {
         return;
     };
 
-    if !*rt.enabled.read() || !*rt.auto_popup.read() {
+    if !*rt.enabled.read() {
         return;
     }
 
@@ -285,7 +314,6 @@ pub fn handle_text_selected(text: String, x: f64, y: f64, app_id: String) {
     let _ = app.run_on_main_thread(move || {
         if let Some(rt) = RUNTIME.get() {
             if !*rt.enabled.read()
-                || !*rt.auto_popup.read()
                 || rt.dismiss_epoch.load(Ordering::SeqCst) != expected_epoch
             {
                 return;
@@ -352,6 +380,20 @@ pub fn hide_toolbar(app: &AppHandle) {
     hide_toolbar_window(app);
 }
 
+pub fn refresh_toolbar_bounds(toolbar: &WebviewWindow) {
+    if let Some(rt) = RUNTIME.get() {
+        let mut rect = rt.toolbar_rect.write();
+        if let (Ok(position), Ok(size)) = (toolbar.outer_position(), toolbar.outer_size()) {
+            #[cfg(target_os = "macos")]
+            let scale = toolbar.scale_factor().unwrap_or(1.0);
+            #[cfg(not(target_os = "macos"))]
+            let scale = 1.0;
+            rect.x = position.x as f64 / scale; rect.y = position.y as f64 / scale;
+            rect.width = size.width as f64 / scale; rect.height = size.height as f64 / scale;
+        }
+    }
+}
+
 fn show_toolbar_near(app: &AppHandle, payload: SelectionPayload) {
     let Some(toolbar) = app.get_webview_window("toolbar") else {
         return;
@@ -395,6 +437,8 @@ fn compute_toolbar_position(
     cursor_y: f64,
 ) -> (f64, f64, f64, f64, f64, f64) {
     let monitors = toolbar.available_monitors().unwrap_or_default();
+    let scale = toolbar.scale_factor().unwrap_or(1.0);
+    let (toolbar_width, toolbar_height) = toolbar.inner_size().map(|size| (size.width as f64 / scale, size.height as f64 / scale)).unwrap_or((TOOLBAR_WIDTH, TOOLBAR_HEIGHT));
 
     #[cfg(target_os = "macos")]
     {
@@ -413,17 +457,17 @@ fn compute_toolbar_position(
         }
         let (mx, my, mw, mh) = target_area.unwrap_or((0.0, 28.0, 1440.0, 900.0));
 
-        let mut x = cursor_x - TOOLBAR_WIDTH / 2.0;
-        let mut y = cursor_y - TOOLBAR_HEIGHT - 12.0;
+        let mut x = cursor_x - toolbar_width / 2.0;
+        let mut y = cursor_y - toolbar_height - 12.0;
 
         // If too close to the top (menu bar), flip below cursor
         if y < my + 32.0 {
             y = cursor_y + 18.0;
         }
-        x = x.clamp(mx + 8.0, mx + mw - TOOLBAR_WIDTH - 8.0);
-        y = y.clamp(my + 8.0, my + mh - TOOLBAR_HEIGHT - 8.0);
+        x = x.clamp(mx + 8.0, (mx + mw - toolbar_width - 8.0).max(mx + 8.0));
+        y = y.clamp(my + 8.0, (my + mh - toolbar_height - 8.0).max(my + 8.0));
 
-        (x, y, x, y, TOOLBAR_WIDTH, TOOLBAR_HEIGHT)
+        (x, y, x, y, toolbar_width, toolbar_height)
     }
 
     #[cfg(target_os = "windows")]
@@ -442,16 +486,16 @@ fn compute_toolbar_position(
             }
         }
         let (mx, my, mw, mh, scale) = target_area.unwrap_or((0.0, 0.0, 1920.0, 1080.0, 1.0));
-        let w = TOOLBAR_WIDTH * scale;
-        let h = TOOLBAR_HEIGHT * scale;
+        let w = toolbar_width * scale;
+        let h = toolbar_height * scale;
 
         let mut x = cursor_x - w / 2.0;
         let mut y = cursor_y - h - 14.0 * scale;
         if y < my + 8.0 * scale {
             y = cursor_y + 20.0 * scale;
         }
-        x = x.clamp(mx + 8.0 * scale, mx + mw - w - 8.0 * scale);
-        y = y.clamp(my + 8.0 * scale, my + mh - h - 8.0 * scale);
+        x = x.clamp(mx + 8.0 * scale, (mx + mw - w - 8.0 * scale).max(mx + 8.0 * scale));
+        y = y.clamp(my + 8.0 * scale, (my + mh - h - 8.0 * scale).max(my + 8.0 * scale));
 
         (x, y, x, y, w, h)
     }
@@ -459,9 +503,9 @@ fn compute_toolbar_position(
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = monitors;
-        let x = (cursor_x - TOOLBAR_WIDTH / 2.0).max(8.0);
-        let y = (cursor_y - TOOLBAR_HEIGHT - 12.0).max(8.0);
-        (x, y, x, y, TOOLBAR_WIDTH, TOOLBAR_HEIGHT)
+        let x = (cursor_x - toolbar_width / 2.0).max(8.0);
+        let y = (cursor_y - toolbar_height - 12.0).max(8.0);
+        (x, y, x, y, toolbar_width, toolbar_height)
     }
 }
 
@@ -472,6 +516,8 @@ pub fn position_action_window_near_last_selection(action_win: &WebviewWindow) {
     };
 
     let monitors = action_win.available_monitors().unwrap_or_default();
+    let scale = action_win.scale_factor().unwrap_or(1.0);
+    let (action_width, action_height) = action_win.inner_size().map(|size| (size.width as f64 / scale, size.height as f64 / scale)).unwrap_or((ACTION_WIDTH, ACTION_HEIGHT));
 
     #[cfg(target_os = "macos")]
     {
@@ -488,13 +534,13 @@ pub fn position_action_window_near_last_selection(action_win: &WebviewWindow) {
             }
         }
         let (mx, my, mw, mh) = area;
-        let mut x = sel.x - ACTION_WIDTH / 2.0;
+        let mut x = sel.x - action_width / 2.0;
         let mut y = sel.y + 14.0;
-        if y + ACTION_HEIGHT > my + mh - 12.0 {
-            y = sel.y - ACTION_HEIGHT - 14.0;
+        if y + action_height > my + mh - 12.0 {
+            y = sel.y - action_height - 14.0;
         }
-        x = x.clamp(mx + 12.0, mx + mw - ACTION_WIDTH - 12.0);
-        y = y.clamp(my + 32.0, my + mh - ACTION_HEIGHT - 12.0);
+        x = x.clamp(mx + 12.0, (mx + mw - action_width - 12.0).max(mx + 12.0));
+        y = y.clamp(my + 32.0, (my + mh - action_height - 12.0).max(my + 32.0));
         let _ = action_win.set_position(LogicalPosition::new(x, y));
     }
 
@@ -513,15 +559,15 @@ pub fn position_action_window_near_last_selection(action_win: &WebviewWindow) {
             }
         }
         let (mx, my, mw, mh, scale) = area;
-        let w = ACTION_WIDTH * scale;
-        let h = ACTION_HEIGHT * scale;
+        let w = action_width * scale;
+        let h = action_height * scale;
         let mut x = sel.x - w / 2.0;
         let mut y = sel.y + 14.0 * scale;
         if y + h > my + mh - 12.0 * scale {
             y = sel.y - h - 14.0 * scale;
         }
-        x = x.clamp(mx + 12.0 * scale, mx + mw - w - 12.0 * scale);
-        y = y.clamp(my + 12.0 * scale, my + mh - h - 12.0 * scale);
+        x = x.clamp(mx + 12.0 * scale, (mx + mw - w - 12.0 * scale).max(mx + 12.0 * scale));
+        y = y.clamp(my + 12.0 * scale, (my + mh - h - 12.0 * scale).max(my + 12.0 * scale));
         let _ = action_win.set_position(PhysicalPosition::new(x as i32, y as i32));
     }
 

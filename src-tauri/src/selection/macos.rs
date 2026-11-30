@@ -11,6 +11,8 @@ extern "C" {
     fn liteask_mac_is_accessibility_trusted(prompt: bool) -> bool;
     fn liteask_mac_open_accessibility_settings();
     fn liteask_mac_set_selection_enabled(enabled: bool);
+    fn liteask_mac_set_automatic(automatic: bool);
+    fn liteask_mac_capture_selection();
     fn liteask_mac_configure_floating_panel(ns_window: *mut c_void, non_activating: bool);
     fn liteask_mac_show_inactive(ns_window: *mut c_void);
     fn liteask_mac_activate_and_focus(ns_window: *mut c_void, floating: bool);
@@ -92,6 +94,9 @@ pub fn install_reopen_handler(cb: ReopenCallback) {
 pub fn set_enabled(enabled: bool) {
     unsafe { liteask_mac_set_selection_enabled(enabled) }
 }
+
+pub fn set_automatic(automatic: bool) { unsafe { liteask_mac_set_automatic(automatic) } }
+pub fn capture_selection() { unsafe { liteask_mac_capture_selection() } }
 
 pub fn start_monitor() -> bool {
     unsafe {

@@ -1,0 +1,37 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Droplet, Minus, Pin, X } from "lucide-react";
+import { api } from "../lib/tauri";
+
+export function WindowHeader({ label, title, pinned, opacity, session, onPinned, onOpacity, onClose, children, onError }: {
+  label: string; title: ReactNode; pinned: boolean; opacity: number; session: string;
+  onPinned: (value: boolean) => void; onOpacity: (value: number) => void; onClose: () => void;
+  children?: ReactNode; onError: (message: string) => void;
+}) {
+  const [showOpacity, setShowOpacity] = useState(false);
+  const [platform, setPlatform] = useState("windows");
+  const opacityRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { void api.getPlatform().then((value) => { setPlatform(value); document.body.dataset.platform = value; }); }, []);
+  useEffect(() => setShowOpacity(false), [session]);
+  useEffect(() => {
+    if (!showOpacity) return;
+    const close = (event: PointerEvent) => { if (!opacityRef.current?.contains(event.target as Node)) setShowOpacity(false); };
+    document.addEventListener("pointerdown", close); return () => document.removeEventListener("pointerdown", close);
+  }, [showOpacity]);
+  const togglePin = async () => {
+    try { await (label === "action" ? api.setActionPinned(!pinned) : api.setQuickAskPinned(!pinned)); onPinned(!pinned); }
+    catch (error) { onError(String(error)); }
+  };
+  return <>
+    <header className="window-header" data-tauri-drag-region>
+      <div className="window-title" data-tauri-drag-region>{title}</div>
+      <div className="window-buttons">{children}
+        <button className={`cs-icon-button ${pinned ? "is-pinned" : ""}`} aria-pressed={pinned} aria-label={pinned ? "取消置顶" : "置顶"} title={pinned ? "取消置顶" : "置顶"} onClick={() => void togglePin()}><Pin size={13} /></button>
+        <div ref={opacityRef}><button className="cs-icon-button" aria-label="窗口透明度" aria-expanded={showOpacity} title="透明度" onClick={() => setShowOpacity(!showOpacity)}><Droplet size={13} /></button>
+          {showOpacity && <div className="window-opacity"><output>{opacity}%</output><input type="range" className="cs-range" aria-label="当前窗口透明度" min={20} max={100} value={opacity} onChange={(event) => onOpacity(Number(event.target.value))} /></div>}
+        </div>
+        {platform !== "macos" && <button className="cs-icon-button" aria-label="最小化" title="最小化" onClick={() => void api.minimizeWindow(label).catch((error) => onError(String(error)))}><Minus size={13} /></button>}
+        <button className="cs-icon-button danger" aria-label="关闭窗口" title="关闭 (Esc)" onClick={onClose}><X size={13} /></button>
+      </div>
+    </header>
+  </>;
+}

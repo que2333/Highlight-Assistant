@@ -43,6 +43,7 @@ static LiteAskAppleEventHandler *g_ae_handler = nil;
 
 static CFMachPortRef g_event_tap = NULL;
 static _Atomic bool g_enabled = true;
+static _Atomic bool g_automatic = true;
 static _Atomic uint64_t g_generation = 0;
 
 // Mouse gesture tracking (accessed only on event tap thread)
@@ -77,6 +78,8 @@ void liteask_mac_set_selection_enabled(bool enabled) {
         atomic_fetch_add(&g_generation, 1);
     }
 }
+
+void liteask_mac_set_automatic(bool automatic) { atomic_store(&g_automatic, automatic); }
 
 void liteask_mac_configure_floating_panel(void *ns_window_ptr, bool non_activating) {
     if (!ns_window_ptr) return;
@@ -326,6 +329,13 @@ static void schedule_text_extraction(CGPoint releasePoint) {
     });
 }
 
+void liteask_mac_capture_selection(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        CGEventRef event = CGEventCreate(NULL);
+        if (event) { CGPoint point = CGEventGetLocation(event); CFRelease(event); schedule_text_extraction(point); }
+    });
+}
+
 static CGEventRef event_tap_callback(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
     (void)proxy;
     (void)refcon;
@@ -379,7 +389,7 @@ static CGEventRef event_tap_callback(CGEventTapProxy proxy, CGEventType type, CG
             BOOL isDragSelection = (dragDist >= 6.0 && (now - g_down_time) < 10.0);
             BOOL isMultiClickSelection = (g_click_streak >= 2 && dragDist < 6.0);
 
-            if (isDragSelection || isMultiClickSelection) {
+            if ((isDragSelection || isMultiClickSelection) && atomic_load(&g_automatic)) {
                 schedule_text_extraction(loc);
             }
             break;

@@ -82,11 +82,33 @@ fn save_app_settings(
     mut new_settings: AppSettings,
 ) -> Result<AppSettings, String> {
     new_settings.normalize_providers();
+    if new_settings.selection_shortcut == new_settings.quick_ask_shortcut {
+        return Err("取词快捷键不能与快捷问答快捷键相同".to_string());
+    }
+    let old_settings = state.settings.lock().clone();
     let old_shortcut = state.current_shortcut.lock().clone();
-    let was_paused = state.shortcut_recording.swap(false, Ordering::SeqCst);
+    let was_paused = state.shortcut_recording.load(Ordering::SeqCst);
+    new_settings.action_window_size = old_settings.action_window_size;
+    let _ = app.global_shortcut().unregister(old_settings.selection_shortcut.as_str());
     if new_settings.quick_ask_shortcut != old_shortcut || was_paused {
-        reregister_shortcut(&app, &old_shortcut, &new_settings.quick_ask_shortcut)?;
+        if let Err(error) = reregister_shortcut(&app, &old_shortcut, &new_settings.quick_ask_shortcut) {
+            let _ = register_selection_shortcut(&app, &old_settings);
+            return Err(error);
+        }
         *state.current_shortcut.lock() = new_settings.quick_ask_shortcut.clone();
+    }
+    if let Err(error) = register_selection_shortcut(&app, &new_settings) {
+        let _ = reregister_shortcut(&app, &new_settings.quick_ask_shortcut, &old_shortcut);
+        *state.current_shortcut.lock() = old_shortcut;
+        let _ = register_selection_shortcut(&app, &old_settings);
+        return Err(error);
+    }
+    if let Err(error) = save_settings(&new_settings) {
+        let _ = app.global_shortcut().unregister(new_settings.selection_shortcut.as_str());
+        let _ = reregister_shortcut(&app, &new_settings.quick_ask_shortcut, &old_settings.quick_ask_shortcut);
+        let _ = register_selection_shortcut(&app, &old_settings);
+        *state.current_shortcut.lock() = old_settings.quick_ask_shortcut;
+        return Err(error);
     }
 
     // Sync autostart preference (best effort; may fail in dev mode)
@@ -104,9 +126,17 @@ fn save_app_settings(
     selection::update_blacklist(new_settings.blacklist.clone());
     selection::update_whitelist(new_settings.whitelist.clone());
     selection::update_filter_mode(&new_settings.selection_filter_mode);
+    selection::update_trigger_mode(&new_settings.selection_trigger_mode);
     sync_tray_selection_label(&state, new_settings.selection_enabled);
+    if new_settings.auto_pin != old_settings.auto_pin {
+        state.action_pinned.store(new_settings.auto_pin, Ordering::SeqCst);
+        state.quick_ask_pinned.store(new_settings.auto_pin, Ordering::SeqCst);
+        for label in ["action", "quick-ask"] {
+            if let Some(window) = app.get_webview_window(label) { let _ = window.set_always_on_top(new_settings.auto_pin); }
+        }
+    }
+    state.shortcut_recording.store(false, Ordering::SeqCst);
 
-    save_settings(&new_settings)?;
     *state.settings.lock() = new_settings.clone();
 
     let _ = app.emit("settings:updated", &new_settings);
@@ -117,11 +147,15 @@ fn save_app_settings(
 fn set_shortcut_recording(app: AppHandle, state: State<'_, AppState>, recording: bool) {
     let shortcut = state.current_shortcut.lock().clone();
     if recording {
+        let selection_shortcut = state.settings.lock().selection_shortcut.clone();
+        let _ = app.global_shortcut().unregister(selection_shortcut.as_str());
         if !state.shortcut_recording.swap(true, Ordering::SeqCst) && !shortcut.trim().is_empty() {
             let _ = app.global_shortcut().unregister(shortcut.as_str());
         }
     } else if state.shortcut_recording.swap(false, Ordering::SeqCst) && !shortcut.trim().is_empty() {
         let _ = register_shortcut(&app, &shortcut);
+        let settings = state.settings.lock().clone();
+        let _ = register_selection_shortcut(&app, &settings);
     }
 }
 
@@ -162,6 +196,8 @@ fn set_selection_enabled(
     let mut s = state.settings.lock().clone();
     s.selection_enabled = enabled;
     s.auto_popup_on_select = enabled;
+    let _ = app.global_shortcut().unregister(s.selection_shortcut.as_str());
+    register_selection_shortcut(&app, &s)?;
     selection::set_enabled(enabled, enabled);
     sync_tray_selection_label(&state, enabled);
     save_settings(&s)?;
@@ -265,6 +301,38 @@ fn hide_window(app: AppHandle, label: String) {
 }
 
 #[tauri::command]
+fn minimize_window(app: AppHandle, label: String) -> Result<(), String> {
+    let window = app.get_webview_window(&label).ok_or("找不到窗口")?;
+    window.minimize().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn resize_toolbar(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
+    let window = app.get_webview_window("toolbar").ok_or("找不到工具栏")?;
+    window.set_size(tauri::LogicalSize::new(width.clamp(48.0, 1600.0), height.clamp(36.0, 100.0))).map_err(|error| error.to_string())?;
+    selection::refresh_toolbar_bounds(&window);
+    Ok(())
+}
+
+fn open_external_url(url: &str) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(url).map_err(|error| error.to_string())?;
+    if !["http", "https"].contains(&parsed.scheme()) { return Err("仅支持 HTTP(S) 地址".to_string()); }
+    #[cfg(target_os = "windows")]
+    let result = {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", parsed.as_str()]).creation_flags(0x08000000).spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(parsed.as_str()).spawn();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(parsed.as_str()).spawn();
+    result.map(|_| ()).map_err(|error| format!("打开浏览器失败：{error}"))
+}
+
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> { open_external_url(&url) }
+
+#[tauri::command]
 fn open_settings(app: AppHandle) {
     show_settings_window(&app);
 }
@@ -284,12 +352,16 @@ fn trigger_selection_action(
 ) -> Result<(), String> {
     selection::hide_toolbar(&app);
 
-    if action == "ask" {
+    if action == "ask" || action == "quote" {
         toggle_quick_ask_window(&app, Some(text));
         return Ok(());
     }
 
     let settings = state.settings.lock().clone();
+    if action == "search" {
+        let encoded: String = text.as_bytes().iter().map(|byte| if byte.is_ascii_alphanumeric() || b"-_.~".contains(byte) { (*byte as char).to_string() } else { format!("%{byte:02X}") }).collect();
+        return open_external_url(&settings.search_url.replace("{{text}}", &encoded));
+    }
     let target_lang = settings.translate_target_lang.clone();
     let reasoning_effort = if action == "translate" {
         settings.translate_reasoning_effort.clone()
@@ -298,8 +370,16 @@ fn trigger_selection_action(
     };
 
     if let Some(action_win) = app.get_webview_window("action") {
-        selection::position_action_window_near_last_selection(&action_win);
+        if !settings.remember_window_size {
+            let _ = action_win.set_size(tauri::LogicalSize::new(selection::ACTION_WIDTH, selection::ACTION_HEIGHT));
+        } else if let Some((width, height)) = settings.action_window_size {
+            let _ = action_win.set_size(tauri::LogicalSize::new(width.clamp(340.0, 1600.0), height.clamp(240.0, 1400.0)));
+        }
+        if settings.follow_toolbar { selection::position_action_window_near_last_selection(&action_win); }
+        else { let _ = action_win.center(); }
+        state.action_pinned.store(settings.auto_pin, Ordering::SeqCst);
         selection::activate_and_focus_window(&action_win, true);
+        let _ = action_win.set_always_on_top(settings.auto_pin);
     }
 
     // ActionWindow receives `action:open`, initializes UI with its own request_id,
@@ -330,7 +410,7 @@ fn run_selection_ai(
     reasoning_effort: Option<String>,
     follow_ups: Vec<ChatMessage>,
 ) -> Result<String, String> {
-    let settings = state.settings.lock().clone();
+    let mut settings = state.settings.lock().clone();
     let req_id = if request_id.trim().is_empty() {
         Uuid::new_v4().to_string()
     } else {
@@ -344,7 +424,15 @@ fn run_selection_ai(
         }
     });
 
-    let messages = AiManager::build_selection_messages(&action, &text, &target_lang, &follow_ups);
+    let mut messages = AiManager::build_selection_messages(&action, &text, &target_lang, &follow_ups);
+    let mut provider_id = if action == "translate" { settings.translate_provider_id.clone() } else { String::new() };
+    if let Some(custom) = settings.custom_actions.iter().find(|item| item.id == action) {
+        messages[1].content = if custom.prompt.contains("{{text}}") { custom.prompt.replace("{{text}}", &text) } else { format!("{}\n\n{}", custom.prompt, text) };
+        provider_id = custom.provider_id.clone();
+    }
+    if let Some(provider) = settings.providers.iter().find(|provider| provider.id == provider_id) {
+        settings.base_url = provider.base_url.clone(); settings.api_key = provider.api_key.clone(); settings.model = provider.model.clone();
+    }
 
     let session_id = {
         let mut guard = state.action_session_id.lock();
@@ -439,7 +527,11 @@ fn toggle_quick_ask_window(app: &AppHandle, seed_text: Option<String>) {
     if !visible {
         let _ = win.center();
     }
+    let state = app.state::<AppState>();
+    let settings = state.settings.lock().clone();
+    state.quick_ask_pinned.store(settings.auto_pin, Ordering::SeqCst);
     selection::activate_and_focus_window(&win, true);
+    let _ = win.set_always_on_top(settings.auto_pin);
 
     if let Some(text) = seed_text {
         let _ = app.emit_to("quick-ask", "quick-ask:seed", QuickAskSeedPayload { text });
@@ -455,11 +547,26 @@ fn register_shortcut(app: &AppHandle, shortcut: &str) -> Result<(), String> {
     let handle = app.clone();
     app.global_shortcut()
         .on_shortcut(shortcut, move |_app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed {
+            if event.state == ShortcutState::Pressed && !handle.state::<AppState>().shortcut_recording.load(Ordering::Relaxed) {
                 toggle_quick_ask_window(&handle, None);
             }
         })
         .map_err(|e| format!("注册全局快捷键「{shortcut}」失败: {e}"))
+}
+
+fn register_selection_shortcut(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
+    if !settings.selection_enabled || settings.selection_trigger_mode != "shortcut" { return Ok(()); }
+    let shortcut = settings.selection_shortcut.as_str();
+    if shortcut.trim().is_empty() { return Err("取词快捷键不能为空".to_string()); }
+    app.global_shortcut().on_shortcut(shortcut, move |app, _, event| {
+        if event.state == ShortcutState::Pressed {
+            let state = app.state::<AppState>();
+            let settings = state.settings.lock();
+            if !state.shortcut_recording.load(Ordering::Relaxed) && settings.selection_enabled && settings.selection_trigger_mode == "shortcut" {
+                selection::capture_selection();
+            }
+        }
+    }).map_err(|error| format!("注册取词快捷键「{shortcut}」失败：{error}"))
 }
 
 fn reregister_shortcut(app: &AppHandle, old: &str, new: &str) -> Result<(), String> {
@@ -507,6 +614,8 @@ fn setup_tray(app: &AppHandle, initial_selection_enabled: bool) -> tauri::Result
                 let mut s = state.settings.lock().clone();
                 s.selection_enabled = !s.selection_enabled;
                 s.auto_popup_on_select = s.selection_enabled;
+                let _ = app.global_shortcut().unregister(s.selection_shortcut.as_str());
+                if let Err(error) = register_selection_shortcut(app, &s) { eprintln!("[划词助手] {error}"); }
                 selection::set_enabled(s.selection_enabled, s.auto_popup_on_select);
                 sync_tray_selection_label(&state, s.selection_enabled);
                 let _ = save_settings(&s);
@@ -584,9 +693,19 @@ pub fn run() {
                 action.on_window_event(move |event| match event {
                     WindowEvent::Focused(false) => {
                         let state = h.state::<AppState>();
-                        if !state.action_pinned.load(Ordering::Relaxed) {
+                        if state.settings.lock().auto_close && !state.action_pinned.load(Ordering::Relaxed) {
                             if let Some(w) = h.get_webview_window("action") {
                                 let _ = w.hide();
+                            }
+                        }
+                    }
+                    WindowEvent::Resized(size) => {
+                        let mut settings = h.state::<AppState>().settings.lock().clone();
+                        if settings.remember_window_size {
+                            if let Some(window) = h.get_webview_window("action") {
+                                let scale = window.scale_factor().unwrap_or(1.0);
+                                settings.action_window_size = Some((size.width as f64 / scale, size.height as f64 / scale));
+                                if save_settings(&settings).is_ok() { *h.state::<AppState>().settings.lock() = settings; }
                             }
                         }
                     }
@@ -605,7 +724,7 @@ pub fn run() {
                 quick_ask.on_window_event(move |event| match event {
                     WindowEvent::Focused(false) => {
                         let state = h.state::<AppState>();
-                        if !state.quick_ask_pinned.load(Ordering::Relaxed) {
+                        if state.settings.lock().auto_close && !state.quick_ask_pinned.load(Ordering::Relaxed) {
                             if let Some(w) = h.get_webview_window("quick-ask") {
                                 let _ = w.hide();
                             }
@@ -631,6 +750,8 @@ pub fn run() {
                             if !shortcut.trim().is_empty() {
                                 let _ = register_shortcut(&h, &shortcut);
                             }
+                            let settings = state.settings.lock().clone();
+                            let _ = register_selection_shortcut(&h, &settings);
                         }
                         if let Some(w) = h.get_webview_window("settings") {
                             let _ = w.hide();
@@ -645,6 +766,7 @@ pub fn run() {
             if let Err(err) = register_shortcut(&handle, &initial_shortcut) {
                 eprintln!("[划词助手] {err}");
             }
+            if let Err(error) = register_selection_shortcut(&handle, &initial_settings) { eprintln!("[划词助手] {error}"); }
 
             // Initialize cross-platform selection monitor
             let monitor_ok = selection::init(
@@ -654,6 +776,7 @@ pub fn run() {
                 initial_settings.blacklist.clone(),
                 initial_settings.whitelist.clone(),
                 initial_settings.selection_filter_mode.clone(),
+                initial_settings.selection_trigger_mode.clone(),
             );
 
             // Install native macOS AppleEvent reopen handler (`rapp`/`oapp`) so reopening
@@ -694,6 +817,9 @@ pub fn run() {
             set_action_pinned,
             set_quick_ask_pinned,
             hide_window,
+            minimize_window,
+            resize_toolbar,
+            open_external,
             open_settings,
             toggle_quick_ask_cmd,
             trigger_selection_action,

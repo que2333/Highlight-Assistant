@@ -24,7 +24,28 @@ fn default_selection_filter_mode() -> String {
 }
 
 fn default_selection_actions() -> Vec<String> {
-    vec!["translate".to_string(), "explain".to_string(), "ask".to_string(), "copy".to_string()]
+    ["explain", "translate", "search", "copy"].iter().map(|id| id.to_string()).collect()
+}
+
+fn default_action_order() -> Vec<String> {
+    ["explain", "translate", "summarize", "search", "copy", "quote", "polish", "ask"].iter().map(|id| id.to_string()).collect()
+}
+
+fn default_true() -> bool { true }
+fn default_trigger_mode() -> String { "selected".to_string() }
+fn default_selection_shortcut() -> String { "Ctrl+Shift+Space".to_string() }
+fn default_opacity() -> u8 { 100 }
+fn default_search_url() -> String { "https://www.bing.com/search?q={{text}}".to_string() }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomAction {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub provider_id: String,
 }
 
 fn default_provider_id() -> String {
@@ -74,6 +95,30 @@ pub struct AppSettings {
     pub explain_reasoning_effort: String,
     #[serde(default = "default_quick_ask_effort")]
     pub quick_ask_reasoning_effort: String,
+    #[serde(default = "default_trigger_mode")]
+    pub selection_trigger_mode: String,
+    #[serde(default = "default_selection_shortcut")]
+    pub selection_shortcut: String,
+    #[serde(default = "default_true")]
+    pub follow_toolbar: bool,
+    #[serde(default)]
+    pub remember_window_size: bool,
+    #[serde(default)]
+    pub action_window_size: Option<(f64, f64)>,
+    #[serde(default = "default_true")]
+    pub auto_close: bool,
+    #[serde(default = "default_true")]
+    pub auto_pin: bool,
+    #[serde(default = "default_opacity")]
+    pub window_opacity: u8,
+    #[serde(default = "default_action_order")]
+    pub selection_action_order: Vec<String>,
+    #[serde(default)]
+    pub custom_actions: Vec<CustomAction>,
+    #[serde(default)]
+    pub translate_provider_id: String,
+    #[serde(default = "default_search_url")]
+    pub search_url: String,
 }
 
 impl AppSettings {
@@ -121,6 +166,26 @@ impl AppSettings {
             self.api_key = active.api_key.trim().to_string();
             self.model = active.model.trim().to_string();
         }
+        if !["selected", "ctrlkey", "shortcut"].contains(&self.selection_trigger_mode.as_str()) {
+            self.selection_trigger_mode = default_trigger_mode();
+        }
+        self.window_opacity = self.window_opacity.clamp(20, 100);
+        let builtin = default_action_order();
+        let mut custom_ids = std::collections::HashSet::new();
+        self.custom_actions.retain(|action| !action.id.is_empty() && !builtin.contains(&action.id) && !action.name.trim().is_empty() && !action.prompt.trim().is_empty() && custom_ids.insert(action.id.clone()));
+        let mut ids = builtin;
+        ids.extend(self.custom_actions.iter().map(|action| action.id.clone()));
+        let mut enabled = std::collections::HashSet::new();
+        self.selection_actions.retain(|id| ids.contains(id) && enabled.insert(id.clone()));
+        self.selection_actions.truncate(8);
+        if self.selection_actions.is_empty() { self.selection_actions.push("explain".to_string()); }
+        let mut ordered = std::collections::HashSet::new();
+        self.selection_action_order.retain(|id| ids.contains(id) && ordered.insert(id.clone()));
+        for id in ids { if ordered.insert(id.clone()) { self.selection_action_order.push(id); } }
+        if !self.providers.iter().any(|provider| provider.id == self.translate_provider_id) { self.translate_provider_id.clear(); }
+        if let Some((width, height)) = self.action_window_size {
+            if !width.is_finite() || !height.is_finite() { self.action_window_size = None; }
+        }
     }
 }
 
@@ -155,6 +220,18 @@ impl Default for AppSettings {
             translate_reasoning_effort: default_translate_effort(),
             explain_reasoning_effort: default_explain_effort(),
             quick_ask_reasoning_effort: default_quick_ask_effort(),
+            selection_trigger_mode: default_trigger_mode(),
+            selection_shortcut: default_selection_shortcut(),
+            follow_toolbar: true,
+            remember_window_size: false,
+            action_window_size: None,
+            auto_close: true,
+            auto_pin: true,
+            window_opacity: default_opacity(),
+            selection_action_order: default_action_order(),
+            custom_actions: Vec::new(),
+            translate_provider_id: String::new(),
+            search_url: default_search_url(),
         }
     }
 }
@@ -254,4 +331,49 @@ pub fn read_opencode_go_api_key() -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn legacy_settings() -> AppSettings {
+        serde_json::from_value(serde_json::json!({
+            "apiKey": "", "baseUrl": "https://example.com/v1", "model": "test-model",
+            "quickAskShortcut": "Alt+Space", "selectionEnabled": true, "autoPopupOnSelect": true,
+            "translateTargetLang": "zh-CN", "blacklist": [], "launchAtLogin": false, "showReasoning": false
+        })).unwrap()
+    }
+
+    #[test]
+    fn old_settings_keep_provider_and_receive_window_defaults() {
+        let mut settings = legacy_settings();
+        settings.normalize_providers();
+        assert_eq!(settings.base_url, "https://example.com/v1");
+        assert_eq!(settings.model, "test-model");
+        assert_eq!(settings.selection_trigger_mode, "selected");
+        assert!(settings.auto_close && settings.auto_pin && settings.follow_toolbar);
+        assert!(!settings.remember_window_size);
+        assert_eq!(settings.window_opacity, 100);
+        let restored: AppSettings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(restored.selection_actions, settings.selection_actions);
+    }
+
+    #[test]
+    fn normalization_removes_deleted_actions_and_preserves_a_usable_toolbar() {
+        let mut settings = legacy_settings();
+        settings.selection_actions = vec!["deleted".into(), "copy".into(), "copy".into()];
+        settings.selection_action_order = vec!["deleted".into(), "copy".into(), "copy".into()];
+        settings.window_opacity = 0;
+        settings.translate_provider_id = "deleted-provider".into();
+        settings.normalize_providers();
+        assert_eq!(settings.selection_actions, vec!["copy"]);
+        assert_eq!(settings.selection_action_order[0], "copy");
+        assert_eq!(settings.selection_action_order.len(), 8);
+        assert_eq!(settings.window_opacity, 20);
+        assert!(settings.translate_provider_id.is_empty());
+        settings.selection_actions.clear();
+        settings.normalize_providers();
+        assert_eq!(settings.selection_actions, vec!["explain"]);
+    }
 }

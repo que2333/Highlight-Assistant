@@ -1,0 +1,39 @@
+name: Check desktop app
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "src-tauri/**", "package*.json", ".github/workflows/check.yml"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run build
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - if: runner.os == 'Windows'
+        run: npm run tauri:build -- --debug --no-bundle
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Highlight-Assistant-Windows-preview
+          path: src-tauri/target/debug/liteask.exe

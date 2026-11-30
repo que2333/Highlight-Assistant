@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:preview": "node scripts/preview.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",

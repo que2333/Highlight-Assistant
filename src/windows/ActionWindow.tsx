@@ -1,490 +1,118 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import {
-  BookOpen,
-  Brain,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  Languages,
-  Pin,
-  PinOff,
-  RotateCw,
-  Send,
-  Square,
-  X,
-} from "lucide-react";
-import {
-  api,
-  createRequestId,
-  REASONING_EFFORT_OPTIONS,
-  type ActionOpenPayload,
-  type AiChunkPayload,
-  type AiDonePayload,
-  type AiErrorPayload,
-  type AppSettings,
-  type ChatMessage,
-  type ReasoningEffort,
-} from "../lib/tauri";
+import { Check, Copy, Loader2, RotateCw, Send, Sparkles, Square } from "lucide-react";
+import { api, createRequestId, REASONING_EFFORT_OPTIONS, type ActionOpenPayload, type AiChunkPayload, type AiDonePayload, type AiErrorPayload, type AppSettings, type ChatMessage, type ReasoningEffort } from "../lib/tauri";
+import { getActions, normalizeSettings } from "../lib/selection";
 import { MarkdownView } from "../components/MarkdownView";
+import { WindowHeader } from "../components/WindowHeader";
 
-interface TurnItem {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  reasoning?: string;
-}
+interface Turn { id: string; role: "user" | "assistant"; content: string; reasoning?: string }
 
 export function ActionWindow() {
-  const [action, setAction] = useState<"translate" | "explain">("translate");
-  const [sourceText, setSourceText] = useState("");
-  const [sourceExpanded, setSourceExpanded] = useState(false);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const settingsRef = useRef<AppSettings | null>(null);
+  const [action, setAction] = useState("translate");
+  const [source, setSource] = useState("");
   const [targetLang, setTargetLang] = useState("zh-CN");
+  const [effort, setEffort] = useState<ReasoningEffort>("none");
   const [pinned, setPinned] = useState(false);
-  const [showReasoning, setShowReasoning] = useState(false);
-  const [reasoningOpen, setReasoningOpen] = useState(false);
-
-  const [translateEffort, setTranslateEffort] = useState<ReasoningEffort>("none");
-  const [explainEffort, setExplainEffort] = useState<ReasoningEffort>("low");
-
-  const [turns, setTurns] = useState<TurnItem[]>([]);
+  const [opacity, setOpacity] = useState(100);
+  const [turns, setTurns] = useState<Turn[]>([]);
   const [streaming, setStreaming] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [followUpInput, setFollowUpInput] = useState("");
-
-  const activeRequestIdRef = useRef<string>("");
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [input, setInput] = useState("");
+  const [footerVisible, setFooterVisible] = useState(true);
+  const [session, setSession] = useState("");
+  const request = useRef("");
   const scrollRef = useRef<HTMLDivElement>(null);
+  const autoScroll = useRef(true);
+  const footerTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const startFreshRun = useCallback(
-    async (
-      nextAction: "translate" | "explain",
-      text: string,
-      nextLang: string,
-      effort: ReasoningEffort,
-    ) => {
-      if (!text) return;
-      if (activeRequestIdRef.current) {
-        void api.cancelAi(activeRequestIdRef.current);
-      }
-
-      const reqId = createRequestId();
-      activeRequestIdRef.current = reqId;
-      setAction(nextAction);
-      setSourceText(text);
-      setTargetLang(nextLang);
-      setErrorMsg(null);
-      setStreaming(true);
-      setTurns([{ id: reqId, role: "assistant", content: "", reasoning: "" }]);
-
-      try {
-        await api.runSelectionAi(reqId, nextAction, text, nextLang, effort, []);
-      } catch (err) {
-        if (activeRequestIdRef.current === reqId) {
-          setStreaming(false);
-          setErrorMsg(String(err));
-        }
-      }
-    },
-    [],
-  );
-
-  useEffect(() => {
-    void api.getSettings().then((s) => {
-      setTargetLang(s.translateTargetLang || "zh-CN");
-      setShowReasoning(s.showReasoning);
-      setTranslateEffort(s.translateReasoningEffort || "none");
-      setExplainEffort(s.explainReasoningEffort || "low");
-    });
-  }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (activeRequestIdRef.current && streaming) {
-          void api.cancelAi(activeRequestIdRef.current);
-        }
-        void api.hideWindow("action");
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [streaming]);
-
-  useEffect(() => {
-    const unsubs = [
-      listen<AppSettings>("settings:updated", (ev) => {
-        setShowReasoning(ev.payload.showReasoning);
-        setTranslateEffort(ev.payload.translateReasoningEffort || "none");
-        setExplainEffort(ev.payload.explainReasoningEffort || "low");
-      }),
-      listen<ActionOpenPayload>("action:open", (ev) => {
-        const { action: nextAction, text, targetLang: lang, reasoningEffort } = ev.payload;
-        setSourceExpanded(false);
-        setFollowUpInput("");
-        const effort: ReasoningEffort =
-          reasoningEffort || (nextAction === "translate" ? "none" : "low");
-        if (nextAction === "explain") {
-          setExplainEffort(effort);
-        } else {
-          setTranslateEffort(effort);
-        }
-        void startFreshRun(nextAction, text, lang || "zh-CN", effort);
-      }),
-      listen<AiChunkPayload>("ai:chunk", (ev) => {
-        const { requestId, delta, reasoningDelta } = ev.payload;
-        if (requestId !== activeRequestIdRef.current) return;
-        setTurns((prev) => {
-          const idx = prev.findIndex((t) => t.id === requestId);
-          if (idx === -1) return prev;
-          const next = [...prev];
-          next[idx] = {
-            ...next[idx],
-            content: next[idx].content + delta,
-            reasoning: (next[idx].reasoning || "") + reasoningDelta,
-          };
-          return next;
-        });
-      }),
-      listen<AiDonePayload>("ai:done", (ev) => {
-        if (ev.payload.requestId !== activeRequestIdRef.current) return;
-        setStreaming(false);
-      }),
-      listen<AiErrorPayload>("ai:error", (ev) => {
-        if (ev.payload.requestId !== activeRequestIdRef.current) return;
-        setStreaming(false);
-        setErrorMsg(ev.payload.error);
-      }),
-    ];
-
-    return () => {
-      unsubs.forEach((p) => void p.then((fn) => fn()));
-    };
-  }, [startFreshRun]);
-
-  useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [turns, errorMsg]);
-
-  const currentEffort = action === "translate" ? translateEffort : explainEffort;
-
-  const handleSwitchMode = (nextAction: "translate" | "explain") => {
-    const effort = nextAction === "translate" ? translateEffort : explainEffort;
-    void startFreshRun(nextAction, sourceText, targetLang, effort);
-  };
-
-  const handleChangeExplainEffort = (effort: ReasoningEffort) => {
-    setExplainEffort(effort);
-    if (action === "explain" && sourceText) {
-      void startFreshRun("explain", sourceText, targetLang, effort);
-    }
-  };
-
-  const handleFollowUp = async () => {
-    const q = followUpInput.trim();
-    if (!q || !sourceText || streaming) return;
-
-    const history: ChatMessage[] = turns
-      .filter((t) => t.content.trim().length > 0)
-      .map((t) => ({ role: t.role, content: t.content }));
-    history.push({ role: "user", content: q });
-
-    const reqId = createRequestId();
-    activeRequestIdRef.current = reqId;
-    setFollowUpInput("");
-    setErrorMsg(null);
-    setStreaming(true);
-
-    const userItem: TurnItem = { id: `u-${Date.now()}`, role: "user", content: q };
-    setTurns((prev) => [
-      ...prev,
-      userItem,
-      { id: reqId, role: "assistant", content: "", reasoning: "" },
-    ]);
-
-    try {
-      await api.runSelectionAi(reqId, action, sourceText, targetLang, currentEffort, history);
-    } catch (err) {
-      if (activeRequestIdRef.current === reqId) {
-        setStreaming(false);
-        setErrorMsg(String(err));
-      }
-    }
-  };
-
-  const togglePin = async () => {
-    const next = !pinned;
-    setPinned(next);
-    await api.setActionPinned(next);
-  };
-
-  const handleCopy = async (id: string, text: string) => {
+  const startRun = useCallback(async (nextAction: string, text: string, lang: string, nextEffort: ReasoningEffort) => {
     if (!text) return;
-    await api.copyText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1400);
+    const previous = request.current;
+    const requestId = createRequestId(); request.current = requestId;
+    if (previous) void api.cancelAi(previous).catch(() => {});
+    autoScroll.current = true;
+    setAction(nextAction); setSource(text); setTargetLang(lang); setEffort(nextEffort);
+    setError(""); setCopied(false); setStreaming(true);
+    setTurns([{ id: requestId, role: "assistant", content: "", reasoning: "" }]);
+    try { await api.runSelectionAi(requestId, nextAction, text, lang, nextEffort, []); }
+    catch (reason) { if (request.current === requestId) { setError(String(reason)); setStreaming(false); } }
+  }, []);
+  useEffect(() => {
+    const apply = (value: AppSettings) => {
+      const next = normalizeSettings(value); settingsRef.current = next; setSettings(next);
+      setPinned(next.autoPin); setOpacity(next.windowOpacity);
+    };
+    void api.getSettings().then(apply).catch((reason) => setError(String(reason)));
+    const listeners = [
+      listen<AppSettings>("settings:updated", (event) => apply(event.payload)),
+      listen<ActionOpenPayload>("action:open", (event) => {
+        const config = settingsRef.current;
+        setPinned(config?.autoPin ?? true); setOpacity(config?.windowOpacity ?? 100); setSession(createRequestId()); setInput("");
+        void startRun(event.payload.action, event.payload.text, event.payload.targetLang, event.payload.reasoningEffort);
+      }),
+      listen<AiChunkPayload>("ai:chunk", ({ payload }) => {
+        if (payload.requestId !== request.current) return;
+        setTurns((current) => current.map((turn) => turn.id === payload.requestId ? { ...turn, content: turn.content + payload.delta, reasoning: (turn.reasoning ?? "") + payload.reasoningDelta } : turn));
+      }),
+      listen<AiDonePayload>("ai:done", ({ payload }) => { if (payload.requestId === request.current) setStreaming(false); }),
+      listen<AiErrorPayload>("ai:error", ({ payload }) => { if (payload.requestId === request.current) { setStreaming(false); setError(payload.error); } }),
+    ];
+    return () => { listeners.forEach((listener) => void listener.then((unlisten) => unlisten())); if (footerTimer.current) clearTimeout(footerTimer.current); };
+  }, [startRun]);
+  useEffect(() => { if (autoScroll.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [turns, error]);
+  const latest = [...turns].reverse().find((turn) => turn.role === "assistant");
+  const stop = async () => { const active = request.current; request.current = ""; setStreaming(false); if (active) await api.cancelAi(active).catch((reason) => setError(String(reason))); };
+  const close = () => { void stop(); void api.hideWindow("action"); };
+  const copy = async () => {
+    if (!latest?.content) return;
+    try { await api.copyText(latest.content); setCopied(true); setTimeout(() => setCopied(false), 1400); }
+    catch (reason) { setError(String(reason)); }
   };
-
-  const handleStop = async () => {
-    if (activeRequestIdRef.current) {
-      await api.cancelAi(activeRequestIdRef.current);
-      setStreaming(false);
-    }
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement).tagName) || (event.target as HTMLElement).isContentEditable || window.getSelection()?.toString()) return;
+      if (event.key === "Escape") { event.preventDefault(); if (streaming) void stop(); else close(); }
+      if (event.key.toLowerCase() === "c") { event.preventDefault(); void copy(); }
+      if (event.key.toLowerCase() === "r" && !streaming) { event.preventDefault(); void startRun(action, source, targetLang, effort); }
+    };
+    window.addEventListener("keydown", keydown); return () => window.removeEventListener("keydown", keydown);
+  }, [streaming, action, source, targetLang, effort, latest?.content, startRun]);
+  const followUp = async () => {
+    const question = input.trim(); if (!question || !source || streaming) return;
+    const history: ChatMessage[] = turns.filter((turn) => turn.content.trim()).map((turn) => ({ role: turn.role, content: turn.content }));
+    history.push({ role: "user", content: question });
+    const requestId = createRequestId(); request.current = requestId; autoScroll.current = true;
+    setInput(""); setError(""); setStreaming(true);
+    setTurns((current) => [...current, { id: `user-${requestId}`, role: "user", content: question }, { id: requestId, role: "assistant", content: "", reasoning: "" }]);
+    try { await api.runSelectionAi(requestId, action, source, targetLang, effort, history); }
+    catch (reason) { if (request.current === requestId) { setError(String(reason)); setStreaming(false); } }
   };
-
-  const latestAssistant = [...turns].reverse().find((t) => t.role === "assistant");
-
-  return (
-    <div className="w-full h-full p-1.5">
-      <div className="glass-panel w-full h-full rounded-2xl flex flex-col overflow-hidden">
-        {/* Draggable Header */}
-        <div
-          data-tauri-drag-region
-          className="h-10 px-2.5 border-b border-[var(--border-color)] flex items-center justify-between gap-2 shrink-0 cursor-move"
-        >
-          <div className="flex items-center gap-1" data-tauri-drag-region="false">
-            <button
-              type="button"
-              onClick={() => handleSwitchMode("translate")}
-              className={`h-6.5 px-2.5 rounded-lg text-[12px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
-                action === "translate"
-                  ? "bg-[var(--accent)] text-white"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
-              }`}
-            >
-              <Languages className="w-3.5 h-3.5" />
-              翻译
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSwitchMode("explain")}
-              className={`h-6.5 px-2.5 rounded-lg text-[12px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
-                action === "explain"
-                  ? "bg-[var(--accent)] text-white"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
-              }`}
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-              解释
-            </button>
-
-            {action === "translate" ? (
-              <select
-                value={targetLang}
-                onChange={(e) =>
-                  void startFreshRun("translate", sourceText, e.target.value, translateEffort)
-                }
-                className="ml-1 h-6.5 px-1.5 rounded-lg text-[11.5px] bg-[var(--surface-subtle)] text-[var(--text-secondary)] border border-transparent hover:border-[var(--border-color)] outline-none cursor-pointer"
-                title="目标语言"
-              >
-                <option value="zh-CN">智能中英</option>
-                <option value="en">译为英文</option>
-                <option value="ja">译为日文</option>
-              </select>
-            ) : (
-              <div
-                className="ml-1 h-6.5 px-1.5 rounded-lg bg-[var(--surface-subtle)] border border-transparent hover:border-[var(--border-color)] flex items-center gap-1"
-                title="解释任务思考强度"
-              >
-                <Brain className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
-                <select
-                  value={explainEffort}
-                  onChange={(e) => handleChangeExplainEffort(e.target.value as ReasoningEffort)}
-                  className="bg-transparent text-[11.5px] text-[var(--text-secondary)] outline-none cursor-pointer"
-                >
-                  {REASONING_EFFORT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.short}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-0.5">
-            {latestAssistant?.content && (
-              <button
-                type="button"
-                onClick={() => void handleCopy("header", latestAssistant.content)}
-                className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
-                title="复制结果"
-              >
-                {copiedId === "header" ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-500" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => void startFreshRun(action, sourceText, targetLang, currentEffort)}
-              disabled={streaming}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-              title="重新生成"
-            >
-              <RotateCw className={`w-3.5 h-3.5 ${streaming ? "animate-spin" : ""}`} />
-            </button>
-            <button
-              type="button"
-              onClick={() => void togglePin()}
-              className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
-                pinned
-                  ? "text-[var(--accent)] bg-[var(--accent-soft)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
-              }`}
-              title={pinned ? "取消置顶" : "图钉置顶（失焦不自动隐藏）"}
-            >
-              {pinned ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => void api.hideWindow("action")}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
-              title="关闭 (Esc)"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Selected Source Quote */}
-        {sourceText && (
-          <div
-            onClick={() => setSourceExpanded((v) => !v)}
-            className="px-3 py-2 bg-[var(--surface-subtle)] border-b border-[var(--border-color)] flex items-start justify-between gap-2 cursor-pointer shrink-0"
-          >
-            <p
-              className={`text-[12px] text-[var(--text-secondary)] select-text ${
-                sourceExpanded ? "whitespace-pre-wrap max-h-28 overflow-y-auto" : "line-clamp-2"
-              }`}
-            >
-              {sourceText}
-            </p>
-            <span className="text-[var(--text-muted)] shrink-0 mt-0.5">
-              {sourceExpanded ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-            </span>
-          </div>
-        )}
-
-        {/* Result Stream Body */}
-        <div ref={scrollRef} className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
-          {turns.map((turn, idx) => {
-            const isLast = idx === turns.length - 1;
-            const isCurrentStream = streaming && isLast && turn.role === "assistant";
-            if (turn.role === "user") {
-              return (
-                <div key={turn.id} className="flex justify-end">
-                  <div className="max-w-[85%] px-3 py-1.5 rounded-2xl rounded-br-sm bg-[var(--accent)] text-white text-[12.5px] select-text whitespace-pre-wrap">
-                    {turn.content}
-                  </div>
-                </div>
-              );
-            }
-            return (
-              <div key={turn.id} className="space-y-1.5">
-                {showReasoning && turn.reasoning && (
-                  <div className="rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-color)] px-2.5 py-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setReasoningOpen((v) => !v)}
-                      className="text-[11px] text-[var(--text-muted)] flex items-center gap-1 cursor-pointer"
-                    >
-                      <span>思考过程</span>
-                      {reasoningOpen ? (
-                        <ChevronUp className="w-3 h-3" />
-                      ) : (
-                        <ChevronDown className="w-3 h-3" />
-                      )}
-                    </button>
-                    {reasoningOpen && (
-                      <p className="mt-1 text-[11.5px] text-[var(--text-secondary)] whitespace-pre-wrap select-text">
-                        {turn.reasoning}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {turn.content ? (
-                  <MarkdownView content={turn.content} streaming={isCurrentStream} />
-                ) : isCurrentStream ? (
-                  <div className="flex items-center gap-2 text-[12.5px] text-[var(--text-muted)] py-1">
-                    <span className="inline-block w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse" />
-                    <span>{turn.reasoning ? "深度思考中..." : "正在连接模型..."}</span>
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-
-          {errorMsg && (
-            <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/25 text-red-500 text-[12.5px] select-text">
-              <div>{errorMsg}</div>
-              <div className="mt-1.5 flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => void startFreshRun(action, sourceText, targetLang, currentEffort)}
-                  className="text-[12px] underline cursor-pointer"
-                >
-                  重试
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void api.openSettings()}
-                  className="text-[12px] underline cursor-pointer"
-                >
-                  打开设置
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Follow-up Input */}
-        <div className="px-2.5 py-2 border-t border-[var(--border-color)] flex items-center gap-1.5 shrink-0">
-          <input
-            type="text"
-            value={followUpInput}
-            onChange={(e) => setFollowUpInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void handleFollowUp();
-              }
-            }}
-            placeholder="继续追问这段内容..."
-            className="flex-1 h-8 px-2.5 rounded-xl bg-[var(--surface-subtle)] border border-transparent focus:border-[var(--accent)] outline-none text-[12.5px] select-text"
-          />
-          {streaming ? (
-            <button
-              type="button"
-              onClick={() => void handleStop()}
-              className="h-8 px-2.5 rounded-xl bg-red-500/15 text-red-500 hover:bg-red-500/25 flex items-center gap-1 text-[12px] font-medium cursor-pointer"
-              title="停止生成"
-            >
-              <Square className="w-3 h-3 fill-current" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void handleFollowUp()}
-              disabled={!followUpInput.trim()}
-              className="h-8 w-8 rounded-xl bg-[var(--accent)] text-white flex items-center justify-center disabled:opacity-35 hover:opacity-90 cursor-pointer"
-              title="发送追问"
-            >
-              <Send className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
+  const selectionAction = settings ? getActions(settings).find((item) => item.id === action) : undefined;
+  const Icon = selectionAction?.icon ?? Sparkles;
+  const revealFooter = () => { setFooterVisible(true); if (footerTimer.current) clearTimeout(footerTimer.current); footerTimer.current = setTimeout(() => setFooterVisible(false), 3000); };
+  return <div className="window-frame" style={{ opacity: opacity / 100 }} onMouseMove={revealFooter} onFocusCapture={revealFooter}>
+    <WindowHeader label="action" title={<><Icon size={14} /><span>{selectionAction?.name ?? "翻译"}</span></>} pinned={pinned} opacity={opacity} session={session} onPinned={setPinned} onOpacity={setOpacity} onClose={close} onError={setError} />
+    <div className="window-config">
+      {action === "translate" ? <><span>自动检测语言</span><select aria-label="翻译目标语言" className="cs-select" value={targetLang} onChange={(event) => { setTargetLang(event.target.value); void startRun(action, source, event.target.value, effort); }}><option value="zh-CN">中文（简体）</option><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option><option value="fr">法语</option></select></> : <><span className="model-name">{settings?.model}</span><select aria-label="思考强度" className="cs-select" value={effort} onChange={(event) => setEffort(event.target.value as ReasoningEffort)}>{REASONING_EFFORT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.short}</option>)}</select></>}
     </div>
-  );
+    <div ref={scrollRef} className="window-content" onScroll={() => { const element = scrollRef.current; if (element) autoScroll.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32; }}>
+      {source && <details className="window-source"><summary>选中文本</summary><p className="mt-2">{source}</p></details>}
+      {!source && <div className="chat-empty"><Icon size={24} /><p>在其他应用中选中文字，然后选择一项功能。</p></div>}
+      {turns.map((turn, index) => <div key={turn.id} className="chat-message" data-role={turn.role}>
+        {turn.role === "assistant" && settings?.showReasoning && turn.reasoning && <details className="reasoning-block"><summary>思考过程</summary><p className="whitespace-pre-wrap mt-2">{turn.reasoning}</p></details>}
+        {turn.role === "user" ? turn.content : turn.content ? <MarkdownView content={turn.content} streaming={streaming && index === turns.length - 1} /> : streaming && index === turns.length - 1 ? <div className="window-loading"><Loader2 size={14} className="animate-spin" />{turn.reasoning ? "思考中…" : "正在连接模型…"}</div> : null}
+      </div>)}
+      {error && <div role="alert" className="cs-error text-[13px] break-words"><p>{error}</p><div className="cs-input-row mt-2"><button className="cs-link" onClick={() => void startRun(action, source, targetLang, effort)}>重试</button><button className="cs-link" onClick={() => void api.openSettings()}>打开设置</button></div></div>}
+    </div>
+    <div className="window-footer" style={{ opacity: footerVisible || streaming ? 1 : 0 }} onMouseEnter={revealFooter}>
+      <button disabled={!latest?.content} onClick={() => void copy()}>{copied ? <Check size={12} /> : <Copy size={12} />}{copied ? "已复制" : "复制"}<kbd>C</kbd></button>
+      <button disabled={!source || streaming} onClick={() => void startRun(action, source, targetLang, effort)}><RotateCw size={12} />重新生成<kbd>R</kbd></button>
+      {streaming && <button onClick={() => void stop()}><Square size={11} />停止<kbd>Esc</kbd></button>}
+    </div>
+    {source && <form className="window-followup" onSubmit={(event) => { event.preventDefault(); void followUp(); }}><input aria-label="继续追问" value={input} onChange={(event) => setInput(event.target.value)} placeholder="继续追问…" onKeyDown={(event) => { if (event.nativeEvent.isComposing && event.key === "Enter") event.preventDefault(); }} /><button type="submit" className="cs-icon-button" disabled={!input.trim() || streaming} aria-label="发送追问"><Send size={15} /></button></form>}
+  </div>;
 }

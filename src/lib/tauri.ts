@@ -22,6 +22,14 @@ export interface ProviderConfig {
   isBuiltin?: boolean;
 }
 
+export interface CustomAction {
+  id: string;
+  name: string;
+  icon: string;
+  prompt: string;
+  providerId: string;
+}
+
 export interface AppSettings {
   apiKey: string;
   baseUrl: string;
@@ -42,6 +50,17 @@ export interface AppSettings {
   translateReasoningEffort: ReasoningEffort;
   explainReasoningEffort: ReasoningEffort;
   quickAskReasoningEffort: ReasoningEffort;
+  selectionTriggerMode: "selected" | "ctrlkey" | "shortcut";
+  selectionShortcut: string;
+  followToolbar: boolean;
+  rememberWindowSize: boolean;
+  autoClose: boolean;
+  autoPin: boolean;
+  windowOpacity: number;
+  selectionActionOrder: string[];
+  customActions: CustomAction[];
+  translateProviderId: string;
+  searchUrl: string;
 }
 
 export interface ChatMessage {
@@ -57,7 +76,7 @@ export interface SelectionPayload {
 }
 
 export interface ActionOpenPayload {
-  action: "translate" | "explain";
+  action: string;
   text: string;
   targetLang: string;
   reasoningEffort: ReasoningEffort;
@@ -109,13 +128,16 @@ export const api = {
   setActionPinned: (pinned: boolean) => invoke<void>("set_action_pinned", { pinned }),
   setQuickAskPinned: (pinned: boolean) => invoke<void>("set_quick_ask_pinned", { pinned }),
   hideWindow: (label: string) => invoke<void>("hide_window", { label }),
+  minimizeWindow: (label: string) => invoke<void>("minimize_window", { label }),
+  resizeToolbar: (width: number, height: number) => invoke<void>("resize_toolbar", { width, height }),
   openSettings: () => invoke<void>("open_settings"),
+  openExternal: (url: string) => invoke<void>("open_external", { url }),
   toggleQuickAsk: () => invoke<void>("toggle_quick_ask_cmd"),
-  triggerSelectionAction: (action: "translate" | "explain" | "ask", text: string) =>
+  triggerSelectionAction: (action: string, text: string) =>
     invoke<void>("trigger_selection_action", { action, text }),
   runSelectionAi: (
     requestId: string,
-    action: "translate" | "explain",
+    action: string,
     text: string,
     targetLang: string,
     reasoningEffort: ReasoningEffort,

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tauri::WebviewWindow;
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, MAX_PATH, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, MAX_PATH, POINT, WPARAM};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
@@ -21,21 +21,22 @@ use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationTextPattern, UIA_TextPatternId,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
-    VK_CONTROL,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
+    CallNextHookEx, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
     GetWindowThreadProcessId, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
     TranslateMessage, GWL_EXSTYLE, HHOOK, HWND_TOPMOST, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WH_KEYBOARD_LL,
-    WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+    WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static STARTED: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+static CTRL_ALONE: AtomicBool = AtomicBool::new(false);
 
 // Hook thread state (only mutated inside low-level hook callback on the hook thread)
 struct MouseGestureState {
@@ -62,6 +63,21 @@ static mut GESTURE: MouseGestureState = MouseGestureState {
 
 pub fn set_enabled(enabled: bool) {
     ENABLED.store(enabled, Ordering::SeqCst);
+}
+
+pub fn capture_selection() {
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || unsafe {
+        for _ in 0..150 {
+            if GENERATION.load(Ordering::SeqCst) != generation || !ENABLED.load(Ordering::Relaxed) { return; }
+            if [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].iter().all(|key| GetAsyncKeyState(key.0 as i32) >= 0) {
+                let mut point = POINT::default();
+                if GetCursorPos(&mut point).is_ok() { extract_and_emit(point.x as f64, point.y as f64, generation); }
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
 }
 
 pub fn start_monitor() -> bool {
@@ -188,7 +204,7 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
                             .unwrap_or(true);
                     let click_ok = GESTURE.click_streak >= 2 && drag_dist < MIN_DRAG_PX;
 
-                    if drag_ok || click_ok {
+                    if (drag_ok || click_ok) && super::automatic_selection() {
                         let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
                         std::thread::spawn(move || {
                             extract_and_emit(x as f64, y as f64, gen);
@@ -211,12 +227,18 @@ unsafe extern "system" fn keyboard_hook_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if code >= 0 && ENABLED.load(Ordering::Relaxed) && wparam.0 as u32 == WM_KEYDOWN {
+    if code >= 0 && ENABLED.load(Ordering::Relaxed) {
         let kb = *(lparam.0 as *const KBDLLHOOKSTRUCT);
         // Ignore injected Ctrl+C events from our own SendInput fallback
         let is_injected = (kb.flags.0 & 0x10) != 0;
         if !is_injected {
-            super::handle_dismiss_signal(0.0, 0.0, false);
+            let control = [0x11, 0xa2, 0xa3].contains(&kb.vkCode);
+            if wparam.0 as u32 == WM_KEYDOWN {
+                CTRL_ALONE.store(control && [VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].iter().all(|key| GetAsyncKeyState(key.0 as i32) >= 0), Ordering::SeqCst);
+                super::handle_dismiss_signal(0.0, 0.0, false);
+            } else if wparam.0 as u32 == WM_KEYUP && control && CTRL_ALONE.swap(false, Ordering::SeqCst) && super::ctrl_selection() {
+                capture_selection();
+            }
         }
     }
     CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam)
