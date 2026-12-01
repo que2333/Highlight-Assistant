@@ -20,7 +20,7 @@ let settings = {
 };
 const cancelled = new Set();
 const seedText = "A small tool can make a big difference in your daily workflow.";
-let actionContext = { action: "translate", text: seedText, targetLang: "zh-CN", reasoningEffort: "none", pinned: true };
+let actionContext = new URLSearchParams(location.search).has("prepared") ? null : { action: "translate", text: seedText, targetLang: "zh-CN", reasoningEffort: "none", pinned: true };
 const seed = () => {
   if (location.hash === "#/toolbar") emit("selection:update", { text: seedText, x: 0, y: 0, appId: "preview" });
 };
@@ -39,15 +39,15 @@ mockIPC(async (command, payload = {}) => {
   switch (command) {
     case "get_platform": return "windows";
     case "get_settings": return structuredClone(settings);
-    case "get_action_context": return structuredClone(actionContext);
+    case "action_window_ready": return structuredClone(actionContext);
     case "get_startup_warning": return null;
-    case "plugin:app|version": return "0.2.4";
+    case "plugin:app|version": return "0.2.5";
     case "save_app_settings":
       if (payload.newSettings.quickAskShortcut === payload.newSettings.selectionShortcut) throw new Error("取词快捷键不能与快捷问答快捷键相同");
       settings = { ...structuredClone(payload.newSettings), quickAskPinned: settings.quickAskPinned };
       await emit("settings:updated", structuredClone(settings)); return structuredClone(settings);
     case "set_quick_ask_pinned": settings.quickAskPinned = payload.pinned; return;
-    case "set_action_pinned": actionContext.pinned = payload.pinned; return;
+    case "set_action_pinned": if (actionContext) actionContext.pinned = payload.pinned; return;
     case "set_shortcut_recording": case "resize_toolbar": return;
     case "cancel_ai": cancelled.add(payload.requestId); return;
     case "run_selection_ai":

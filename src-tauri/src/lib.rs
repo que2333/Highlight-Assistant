@@ -313,8 +313,8 @@ fn set_quick_ask_pinned(app: AppHandle, state: State<'_, AppState>, pinned: bool
 }
 
 #[tauri::command]
-fn get_action_context(window: WebviewWindow, state: State<'_, AppState>) -> Result<ActionOpenPayload, String> {
-    state.action_windows.lock().context(window.label())
+fn action_window_ready(window: WebviewWindow, state: State<'_, AppState>) -> Result<Option<ActionOpenPayload>, String> {
+    state.action_windows.lock().ready(window.label())
 }
 
 #[tauri::command]
@@ -378,6 +378,7 @@ async fn trigger_selection_action(
     action: String,
     text: String,
 ) -> Result<(), String> {
+    let started = std::time::Instant::now();
     selection::hide_toolbar(&app);
 
     if action == "ask" || action == "quote" {
@@ -397,37 +398,83 @@ async fn trigger_selection_action(
         settings.explain_reasoning_effort.clone()
     };
 
-    let label = format!("action-{}", Uuid::new_v4());
-    let mut template = app.config().app.windows.iter().find(|window| window.label == "action")
-        .cloned().ok_or("找不到结果窗口配置")?;
-    template.label = label.clone();
-    template.create = true;
-    template.visible = false;
-    template.always_on_top = settings.auto_pin;
+    let context = ActionOpenPayload { action, text, target_lang, reasoning_effort, pinned: settings.auto_pin };
+    let prepared_label = app.state::<AppState>().action_windows.lock().claim_prepared(context.clone());
+    let prepared_window = prepared_label.and_then(|label| {
+        let window = app.get_webview_window(&label);
+        if window.is_none() { app.state::<AppState>().action_windows.lock().remove(&label); }
+        window
+    });
+    let was_prepared = prepared_window.is_some();
+    let action_win = if let Some(window) = prepared_window {
+        window
+    } else {
+        // First click during startup (or failed preparation): retain the cold path.
+        let label = format!("action-{}", Uuid::new_v4());
+        app.state::<AppState>().action_windows.lock().insert(label.clone(), context.clone());
+        match create_action_window(&app, &label, &settings) {
+            Ok(window) => window,
+            Err(error) => {
+                app.state::<AppState>().action_windows.lock().remove(&label);
+                return Err(error);
+            }
+        }
+    };
+    let (width, height) = action_window_size(&settings);
+    let _ = action_win.set_size(tauri::LogicalSize::new(width, height));
+    let _ = action_win.set_always_on_top(settings.auto_pin);
+    if settings.follow_toolbar { selection::position_action_window_near_last_selection(&action_win); }
+    else { let _ = action_win.center(); }
+    if was_prepared {
+        if let Err(error) = app.emit_to(action_win.label(), "action:open", context) {
+            let _ = action_win.close();
+            prepare_action_window(&app);
+            return Err(format!("无法打开结果窗口：{error}"));
+        }
+    }
+    selection::activate_and_focus_window(&action_win, true);
+    let _ = action_win.set_always_on_top(settings.auto_pin);
+    // Do not log selected text, model credentials or response content.
+    eprintln!("[action-window] prepared={was_prepared} shown_ms={}", started.elapsed().as_millis());
+    Ok(())
+}
+
+fn action_window_size(settings: &AppSettings) -> (f64, f64) {
     let (width, height) = if settings.remember_window_size {
         settings.action_window_size.unwrap_or((selection::ACTION_WIDTH, selection::ACTION_HEIGHT))
     } else {
         (selection::ACTION_WIDTH, selection::ACTION_HEIGHT)
     };
-    template.width = width.clamp(340.0, 1600.0);
-    template.height = height.clamp(240.0, 1400.0);
-    app.state::<AppState>().action_windows.lock().insert(label.clone(), ActionOpenPayload {
-        action, text, target_lang, reasoning_effort, pinned: settings.auto_pin,
-    });
-    let created = WebviewWindowBuilder::from_config(&app, &template).and_then(|builder| builder.build());
-    let action_win = match created {
-        Ok(window) => window,
-        Err(error) => {
-            app.state::<AppState>().action_windows.lock().remove(&label);
-            return Err(format!("无法创建结果窗口：{error}"));
+    (width.clamp(340.0, 1600.0), height.clamp(240.0, 1400.0))
+}
+
+fn create_action_window(app: &AppHandle, label: &str, settings: &AppSettings) -> Result<WebviewWindow, String> {
+    let mut template = app.config().app.windows.iter().find(|window| window.label == "action")
+        .cloned().ok_or("找不到结果窗口配置")?;
+    template.label = label.to_string();
+    template.create = true;
+    template.visible = false;
+    template.focus = false;
+    template.always_on_top = settings.auto_pin;
+    (template.width, template.height) = action_window_size(settings);
+    let window = WebviewWindowBuilder::from_config(app, &template).and_then(|builder| builder.build())
+        .map_err(|error| format!("无法创建结果窗口：{error}"))?;
+    configure_action_window(app, &window);
+    Ok(window)
+}
+
+fn prepare_action_window(app: &AppHandle) {
+    let label = format!("action-{}", Uuid::new_v4());
+    if !app.state::<AppState>().action_windows.lock().reserve_prepared(label.clone()) { return; }
+    let handle = app.clone();
+    // Webview creation must not block the main thread on Windows.
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = handle.state::<AppState>().settings.lock().clone();
+        if let Err(error) = create_action_window(&handle, &label, &settings) {
+            handle.state::<AppState>().action_windows.lock().remove(&label);
+            eprintln!("[action-window] preparation failed: {error}");
         }
-    };
-    configure_action_window(&app, &action_win);
-    if settings.follow_toolbar { selection::position_action_window_near_last_selection(&action_win); }
-    else { let _ = action_win.center(); }
-    selection::activate_and_focus_window(&action_win, true);
-    let _ = action_win.set_always_on_top(settings.auto_pin);
-    Ok(())
+    });
 }
 
 fn configure_action_window(app: &AppHandle, window: &WebviewWindow) {
@@ -446,6 +493,8 @@ fn configure_action_window(app: &AppHandle, window: &WebviewWindow) {
             }
             WindowEvent::Resized(size) => {
                 if let Some(window) = handle.get_webview_window(&label) {
+                    // Hidden preparation/resizing must not overwrite the user's saved size.
+                    if !window.is_visible().unwrap_or(false) { return; }
                     let scale = window.scale_factor().unwrap_or(1.0);
                     let mut settings = state.settings.lock();
                     if settings.remember_window_size {
@@ -506,7 +555,7 @@ fn run_selection_ai(
     if let Some(previous_request) = previous_request { state.ai.cancel(&previous_request); }
 
     state.ai.start_stream(
-        app,
+        app.clone(),
         window.label().to_string(),
         req_id.clone(),
         session_id,
@@ -514,6 +563,9 @@ fn run_selection_ai(
         messages,
         effort,
     );
+    drop(action_windows);
+    // Refill only after this window has started its request, outside the click path.
+    prepare_action_window(&app);
     Ok(req_id)
 }
 
@@ -853,12 +905,14 @@ pub fn run() {
                 toggle_quick_ask_window(&handle, None);
             }
 
+            prepare_action_window(&handle);
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_platform,
             get_settings,
-            get_action_context,
+            action_window_ready,
             get_startup_warning,
             save_app_settings,
             set_shortcut_recording,

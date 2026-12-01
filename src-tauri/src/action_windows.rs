@@ -18,12 +18,41 @@ struct ActionWindowState {
     request_id: Option<String>,
 }
 
+struct PreparedWindow {
+    label: String,
+    ready: bool,
+}
+
 #[derive(Default)]
 pub struct ActionWindows {
     windows: HashMap<String, ActionWindowState>,
+    prepared: Option<PreparedWindow>,
 }
 
 impl ActionWindows {
+    /// Keep at most one unused webview. It has no selection or AI request yet.
+    pub fn reserve_prepared(&mut self, label: String) -> bool {
+        if self.prepared.is_some() { return false; }
+        self.prepared = Some(PreparedWindow { label, ready: false });
+        true
+    }
+
+    /// Called only after the frontend has loaded settings and installed listeners.
+    pub fn ready(&mut self, label: &str) -> Result<Option<ActionOpenPayload>, String> {
+        if let Some(prepared) = self.prepared.as_mut().filter(|window| window.label == label) {
+            prepared.ready = true;
+            return Ok(None);
+        }
+        self.context(label).map(Some)
+    }
+
+    pub fn claim_prepared(&mut self, context: ActionOpenPayload) -> Option<String> {
+        if !self.prepared.as_ref().is_some_and(|window| window.ready) { return None; }
+        let label = self.prepared.take()?.label;
+        self.insert(label.clone(), context);
+        Some(label)
+    }
+
     pub fn insert(&mut self, label: String, context: ActionOpenPayload) {
         self.windows.insert(label, ActionWindowState {
             context,
@@ -56,6 +85,9 @@ impl ActionWindows {
     }
 
     pub fn remove(&mut self, label: &str) -> Option<String> {
+        if self.prepared.as_ref().is_some_and(|window| window.label == label) {
+            self.prepared = None;
+        }
         self.windows.remove(label).and_then(|window| window.request_id)
     }
 }
@@ -107,5 +139,50 @@ mod tests {
         assert_eq!(second_session, same_second_session);
         assert_eq!(windows.remove("action-first"), Some("request-new".into()));
         assert_eq!(windows.remove("action-second"), Some("request-second-follow-up".into()));
+    }
+
+    #[test]
+    fn prepared_window_waits_for_listeners_and_is_claimed_only_once() {
+        let mut windows = ActionWindows::default();
+        assert!(windows.reserve_prepared("action-prepared".into()));
+        assert!(!windows.reserve_prepared("action-extra".into()));
+        assert!(windows.claim_prepared(context("too early")).is_none());
+        assert!(windows.labels().is_empty());
+        assert!(windows.start_request("action-prepared", "unexpected".into(), true).is_err());
+        assert!(windows.ready("action-prepared").unwrap().is_none());
+        assert_eq!(windows.claim_prepared(context("selected text")), Some("action-prepared".into()));
+        assert!(windows.claim_prepared(context("second click")).is_none());
+        assert_eq!(windows.ready("action-prepared").unwrap().unwrap().text, "selected text");
+    }
+
+    #[test]
+    fn replenishing_does_not_reuse_an_open_result_or_change_its_request() {
+        let mut windows = ActionWindows::default();
+        windows.reserve_prepared("action-first".into());
+        windows.ready("action-first").unwrap();
+        windows.claim_prepared(context("first"));
+        let (session, _) = windows.start_request("action-first", "request-first".into(), true).unwrap();
+        assert!(windows.reserve_prepared("action-next".into()));
+        windows.ready("action-next").unwrap();
+        assert_eq!(windows.claim_prepared(context("next")), Some("action-next".into()));
+        assert_eq!(windows.context("action-first").unwrap().text, "first");
+        let (same_session, previous) = windows.start_request("action-first", "follow-up".into(), false).unwrap();
+        assert_eq!(session, same_session);
+        assert_eq!(previous, Some("request-first".into()));
+        assert_eq!(windows.remove("action-first"), Some("follow-up".into()));
+        assert_eq!(windows.context("action-next").unwrap().text, "next");
+    }
+
+    #[test]
+    fn failed_preparation_can_retry_without_removing_a_different_spare() {
+        let mut windows = ActionWindows::default();
+        windows.reserve_prepared("action-failed".into());
+        windows.remove("action-failed");
+        assert!(windows.reserve_prepared("action-retry".into()));
+        windows.remove("action-failed");
+        assert!(!windows.reserve_prepared("action-duplicate".into()));
+        assert!(windows.ready("action-failed").is_err());
+        windows.ready("action-retry").unwrap();
+        assert_eq!(windows.claim_prepared(context("retry")), Some("action-retry".into()));
     }
 }

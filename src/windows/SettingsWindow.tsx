@@ -25,7 +25,7 @@ export function SettingsWindow() {
   const revision = useRef(0);
   const pending = useRef(0);
   const [platform, setPlatform] = useState("windows");
-  const [version, setVersion] = useState("0.2.4");
+  const [version, setVersion] = useState("0.2.5");
   const [status, setStatus] = useState<{ text: string; error?: boolean; warning?: boolean } | null>(null);
   const [loadingError, setLoadingError] = useState("");
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -66,7 +66,7 @@ export function SettingsWindow() {
   }, []);
 
   useEffect(() => {
-    void Promise.all([api.getPlatform(), api.getSettings(), getVersion().catch(() => "0.2.4"), api.getStartupWarning().catch(() => null)]).then(([os, saved, appVersion, warning]) => {
+    void Promise.all([api.getPlatform(), api.getSettings(), getVersion().catch(() => "0.2.5"), api.getStartupWarning().catch(() => null)]).then(([os, saved, appVersion, warning]) => {
       setPlatform(os); document.body.dataset.platform = os; apply(saved); setVersion(appVersion);
       if (warning) setStatus({ text: warning, warning: true });
       if (os === "macos") void api.checkAccessibility(false).then(setTrusted);
