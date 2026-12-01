@@ -39,7 +39,7 @@ export function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
     quickAskPinned: null, blacklist: [], blacklistPresetsRemoved: true,
     windowOpacity: 100, selectionActionOrder: DEFAULT_ACTION_ORDER, customActions: [],
     translateProviderId: "", searchUrl: "https://www.bing.com/search?q={{text}}",
-    screenshotShortcut: "Alt+Z", screenshotHideWindows: true, screenshotSaveDir: "",
+    screenshotShortcut: "Alt+Z", scrollScreenshotShortcut: "Alt+C", screenshotHideWindows: true, screenshotSaveDir: "",
     ...settings,
   } as AppSettings;
 }

@@ -1,0 +1,6 @@
+划词助手
+
+Device frame images in src-tauri/assets/wrappers/ and public/wrappers/ are taken
+from mockuphone (https://github.com/oursky/mockuphone) by Oursky, licensed under
+the Apache License, Version 2.0 (see src-tauri/assets/wrappers/LICENSE.txt).
+The images were cropped, resized and stored as PNG for use as screenshot frames.

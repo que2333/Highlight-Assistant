@@ -64,6 +64,7 @@ export interface AppSettings {
   translateProviderId: string;
   searchUrl: string;
   screenshotShortcut: string;
+  scrollScreenshotShortcut: string;
   screenshotHideWindows: boolean;
   screenshotSaveDir: string;
 }
@@ -83,6 +84,25 @@ export interface ScreenshotSession {
 }
 
 export type ScreenshotAction = "copy" | "save" | "pin";
+
+/** Long-screenshot overlay session; all rects are overlay physical pixels. */
+export interface CaptureSession {
+  id: number;
+  width: number;
+  height: number;
+  monitors: ScreenRect[];
+  windows: ScreenRect[];
+  initial: ScreenRect | null;
+}
+
+export interface WrapModel {
+  id: string;
+  name: string;
+  kind: "pc" | "mobile";
+  width: number;
+  height: number;
+  screen: [number, number, number, number];
+}
 
 export interface ChatMessage {
   role: "user" | "assistant" | "system";
@@ -204,6 +224,28 @@ export const api = {
   savePin: () => invoke<string>("save_pin"),
   getScreenshotDefaultDir: () => invoke<string>("get_screenshot_default_dir"),
   openScreenshotFolder: () => invoke<void>("open_screenshot_folder"),
+  screenshotHandoff: (id: number, target: "scroll" | "wrap", rect: ScreenRect | null) =>
+    invoke<void>("screenshot_handoff", { id, target, rect }),
+  getCaptureSession: () => invoke<CaptureSession | null>("get_capture_session"),
+  captureReady: (id: number) => invoke<void>("capture_ready", { id }),
+  cancelCapture: (id: number) => invoke<void>("cancel_capture", { id }),
+  setCapturePassthrough: (id: number, passthrough: boolean, regions: ScreenRect[]) =>
+    invoke<void>("set_capture_passthrough", { id, passthrough, regions }),
+  startScrollCapture: (id: number, rect: ScreenRect) => invoke<void>("start_scroll_capture", { id, rect }),
+  setScrollPaused: (id: number, paused: boolean) => invoke<void>("set_scroll_paused", { id, paused }),
+  getScrollPreview: (id: number, maxWidth: number, maxHeight: number) =>
+    invoke<ArrayBuffer>("get_scroll_preview", { id, maxWidth, maxHeight }),
+  finishScrollCapture: (id: number, action: "copy" | "save", rect: ScreenRect) =>
+    invoke<string | null>("finish_scroll_capture", { id, action, rect }),
+  listWrapModels: () => invoke<WrapModel[]>("list_wrap_models"),
+  getWrapFrame: (id: string) => invoke<ArrayBuffer>("get_wrap_frame", { id }),
+  wrapChooserReady: () => invoke<void>("wrap_chooser_ready"),
+  wrapFullscreen: (id: string) => invoke<string>("wrap_fullscreen", { id }),
+  openMobileWrap: (id: string) => invoke<void>("open_mobile_wrap", { id }),
+  getMobileWrapInfo: () => invoke<WrapModel>("get_mobile_wrap_info"),
+  mobileWrapReady: () => invoke<void>("mobile_wrap_ready"),
+  resizeMobileWrap: (height: number) => invoke<void>("resize_mobile_wrap", { height }),
+  captureMobileWrap: (action: "copy" | "save") => invoke<string | null>("capture_mobile_wrap", { action }),
   copyText: async (text: string) => {
     try {
       await writeText(text);

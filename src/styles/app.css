@@ -495,3 +495,68 @@ body.pin-body { overflow: hidden; background: #fff; }
 .pin-zoom { position: absolute; left: 50%; top: 50%; padding: 3px 8px; border-radius: 6px; background: rgb(25 25 25 / 0.8); color: #fff; font-size: 12px; line-height: 18px; transform: translate(-50%, -50%); pointer-events: none; }
 .pin-toast { position: absolute; left: 50%; top: 6px; max-width: calc(100% - 12px); overflow: hidden; padding: 3px 8px; border-radius: 6px; background: rgb(25 25 25 / 0.85); color: #fff; font-size: 12px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; transform: translateX(-50%); }
 .pin-toast[data-error="true"] { background: var(--error-color); }
+
+/* Long screenshot overlay (values follow the reference capture tool) */
+body.capture-body { overflow: hidden; background: transparent; }
+.cap-root { position: fixed; inset: 0; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none; color: rgb(0 0 0 / 0.86); font-family: var(--font-family); font-size: 12px; }
+.cap-root[data-empty="true"] { visibility: hidden; }
+.cap-mask { position: absolute; inset: 0; pointer-events: none; }
+.cap-selection { position: absolute; pointer-events: none; }
+.cap-frame { position: absolute; inset: -1px; border: 1px solid #fff; pointer-events: none; }
+.cap-frame::after { content: ""; position: absolute; inset: -1px; border: 1px dashed #000; }
+.cap-frame[data-snap="true"]::after { border-style: solid; border-color: #1b77ff; }
+.cap-handle { position: absolute; width: 10px; height: 10px; box-sizing: border-box; border: 1px solid #000; border-radius: 50%; background: #fff; transform: translate(-50%, -50%); pointer-events: auto; }
+.cap-handle::before { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
+.cap-size { position: absolute; left: 0; bottom: calc(100% + 6px); padding: 0 8px; height: 22px; border-radius: 4px; background: #282d32; color: #fff; line-height: 22px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cap-size[data-inside="true"] { bottom: auto; top: 6px; left: 6px; }
+.cap-tip { display: inline-flex; align-items: center; height: 28px; padding: 0 8px; border-radius: 8px; background: #282d32; color: #fff; font-size: 12px; white-space: nowrap; pointer-events: none; }
+.cap-hint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 0 12px; height: 32px; display: inline-flex; align-items: center; border-radius: 8px; background: #282d32; color: #fff; font-size: 13px; white-space: nowrap; }
+.cap-running-tip { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); }
+.cap-running-tip[data-inside="true"] { bottom: auto; top: 8px; }
+.cap-notice { position: absolute; z-index: 20; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.cap-notice[data-error="true"] { background: #f22b24; }
+.cap-bar { position: absolute; z-index: 10; display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 8px; box-sizing: border-box; background: #f7f7f7; border: 1px solid rgb(0 0 0 / 0.12); border-radius: 8px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); white-space: nowrap; }
+.cap-divider { width: 1px; height: 14px; margin: 0 4px; background: #0000001f; }
+.cap-text-button { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: inherit; font-size: 13px; cursor: pointer; }
+.cap-text-button:hover { background: rgb(0 0 0 / 0.06); }
+.cap-icon-button { display: inline-flex; align-items: center; justify-content: center; padding: 4px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.cap-icon-button:hover { background: rgb(0 0 0 / 0.06); }
+.cap-icon-button[data-primary="true"] { color: #1b77ff; }
+.cap-saving { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px; font-size: 13px; }
+.cap-spin { animation: cap-spin 0.9s linear infinite; }
+@keyframes cap-spin { to { transform: rotate(360deg); } }
+.cap-preview { position: absolute; z-index: 9; display: flex; flex-direction: column; overflow: hidden; border-radius: 8px; background: #fff; border: 1px solid rgb(0 0 0 / 0.12); box-shadow: 0 4px 16px rgb(0 0 0 / 0.18); }
+.cap-preview[hidden] { display: none; }
+.cap-preview canvas { display: block; }
+.cap-preview-size { height: 24px; line-height: 24px; text-align: center; background: #f7f7f7; color: rgb(0 0 0 / 0.65); font-variant-numeric: tabular-nums; }
+
+/* Device frame chooser and mobile frame window */
+body.wrap-body { overflow: hidden; background: transparent; }
+.wrap-chooser { position: fixed; inset: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: 12px; background: #f7f7f7; border: 1px solid rgb(0 0 0 / 0.1); font-family: var(--font-family); color: rgb(0 0 0 / 0.86); user-select: none; }
+.wrap-header { position: relative; flex: 0 0 70px; display: flex; align-items: center; justify-content: center; background: #f7f7f7; }
+.wrap-title { font-size: 16px; font-weight: 600; }
+.wrap-close { position: absolute; right: 20px; top: 50%; transform: translateY(-50%); display: inline-flex; padding: 4px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.wrap-close:hover { background: rgb(0 0 0 / 0.06); }
+.wrap-content { flex: 1; min-height: 0; margin: 0 20px 20px; padding: 16px; overflow-y: auto; border-radius: 16px; background: #e8e8e8; }
+.wrap-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.wrap-card { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px 12px 12px; border: 1px solid transparent; border-radius: 12px; background: #fff; color: inherit; font-size: 13px; cursor: pointer; transition: border-color 0.15s, box-shadow 0.15s; }
+.wrap-card:hover:not(:disabled) { border-color: #1b77ff; box-shadow: 0 2px 10px rgb(27 119 255 / 0.18); }
+.wrap-card:disabled { opacity: 0.6; cursor: default; }
+.wrap-card-image { display: flex; align-items: center; justify-content: center; width: 100%; height: 120px; }
+.wrap-card-image img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.wrap-card-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.wrap-inline-toast { position: absolute; left: 50%; bottom: 32px; transform: translateX(-50%); padding: 0 10px; height: 30px; line-height: 30px; border-radius: 8px; background: #f22b24; color: #fff; font-size: 12px; }
+.wrap-toast { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 16px; border-radius: 8px; background: #fff; border: 1px solid rgb(0 0 0 / 0.1); color: rgb(0 0 0 / 0.86); font-family: var(--font-family); font-size: 13px; white-space: nowrap; overflow: hidden; }
+.wrap-toast svg { flex-shrink: 0; color: #05a532; }
+.wrap-toast[data-error="true"] svg { color: #f22b24; }
+.wrap-toast span { overflow: hidden; text-overflow: ellipsis; }
+.mwrap-root { position: fixed; inset: 0; overflow: hidden; user-select: none; -webkit-user-select: none; cursor: move; font-family: var(--font-family); }
+.mwrap-frame { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.mwrap-screen { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 10% 0 8%; box-sizing: border-box; pointer-events: none; }
+.mwrap-hint { padding: 0 8px; height: 24px; line-height: 24px; border-radius: 8px; background: rgb(40 45 50 / 0.85); color: #fff; font-size: 12px; white-space: nowrap; }
+.mwrap-actions { display: flex; gap: 8px; padding: 4px 8px; border-radius: 8px; background: #f7f7f7; border: 1px solid rgb(0 0 0 / 0.12); box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); pointer-events: auto; cursor: default; }
+.mwrap-action { display: inline-flex; padding: 4px; border: 0; border-radius: 6px; background: transparent; color: rgb(0 0 0 / 0.86); cursor: pointer; }
+.mwrap-action:hover:not(:disabled) { background: rgb(0 0 0 / 0.06); }
+.mwrap-action[data-primary="true"] { color: #1b77ff; }
+.mwrap-toast { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 90%; padding: 0 10px; height: 28px; line-height: 28px; border-radius: 8px; background: #282d32; color: #fff; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mwrap-toast[data-error="true"] { background: #f22b24; }

@@ -45,6 +45,7 @@ fn default_selection_shortcut() -> String { "Ctrl+Shift+Space".to_string() }
 fn default_opacity() -> u8 { 100 }
 fn default_search_url() -> String { "https://www.bing.com/search?q={{text}}".to_string() }
 fn default_screenshot_shortcut() -> String { DEFAULT_SCREENSHOT_SHORTCUT.to_string() }
+fn default_scroll_screenshot_shortcut() -> String { "Alt+C".to_string() }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -134,6 +135,8 @@ pub struct AppSettings {
     pub search_url: String,
     #[serde(default = "default_screenshot_shortcut")]
     pub screenshot_shortcut: String,
+    #[serde(default = "default_scroll_screenshot_shortcut")]
+    pub scroll_screenshot_shortcut: String,
     #[serde(default = "default_true")]
     pub screenshot_hide_windows: bool,
     #[serde(default)]
@@ -214,6 +217,7 @@ impl AppSettings {
             if !width.is_finite() || !height.is_finite() { self.action_window_size = None; }
         }
         self.screenshot_shortcut = self.screenshot_shortcut.trim().to_string();
+        self.scroll_screenshot_shortcut = self.scroll_screenshot_shortcut.trim().to_string();
         self.screenshot_save_dir = self.screenshot_save_dir.trim().to_string();
     }
 }
@@ -264,6 +268,7 @@ impl Default for AppSettings {
             translate_provider_id: String::new(),
             search_url: default_search_url(),
             screenshot_shortcut: default_screenshot_shortcut(),
+            scroll_screenshot_shortcut: default_scroll_screenshot_shortcut(),
             screenshot_hide_windows: true,
             screenshot_save_dir: String::new(),
         }
@@ -357,6 +362,7 @@ mod tests {
         assert!(!settings.remember_window_size);
         assert_eq!(settings.window_opacity, 100);
         assert_eq!(settings.screenshot_shortcut, "Alt+Z");
+        assert_eq!(settings.scroll_screenshot_shortcut, "Alt+C");
         assert!(settings.screenshot_hide_windows);
         assert!(settings.screenshot_save_dir.is_empty());
         let restored: AppSettings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
@@ -367,11 +373,13 @@ mod tests {
     fn screenshot_settings_round_trip_and_trim() {
         let mut settings = legacy_settings();
         settings.screenshot_shortcut = " Ctrl+Alt+A ".into();
+        settings.scroll_screenshot_shortcut = " Ctrl+Alt+C ".into();
         settings.screenshot_hide_windows = false;
         settings.screenshot_save_dir = "  D:\\截图  ".into();
         settings.normalize_providers();
         let restored: AppSettings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(restored.screenshot_shortcut, "Ctrl+Alt+A");
+        assert_eq!(restored.scroll_screenshot_shortcut, "Ctrl+Alt+C");
         assert!(!restored.screenshot_hide_windows);
         assert_eq!(restored.screenshot_save_dir, "D:\\截图");
         assert_eq!(AppSettings::default().screenshot_shortcut, DEFAULT_SCREENSHOT_SHORTCUT);

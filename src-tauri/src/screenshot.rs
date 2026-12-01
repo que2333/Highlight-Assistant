@@ -301,10 +301,38 @@ pub async fn finish_screenshot(app: AppHandle, request: Request<'_>) -> Result<O
     }
 }
 
-fn copy_image(app: &AppHandle, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
+pub fn copy_image(app: &AppHandle, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
     app.clipboard()
         .write_image(&Image::new(rgba, width, height))
         .map_err(|error| format!("复制图片失败：{error}"))
+}
+
+/// Leaves the screenshot and, about 100ms later, opens long screenshot (`scroll`, keeping the
+/// current selection given in image pixels) or the device-frame chooser (`wrap`).
+#[tauri::command]
+pub async fn screenshot_handoff(app: AppHandle, id: u64, target: String, rect: Option<crate::region::InputRect>) -> Result<(), String> {
+    let origin = app
+        .state::<ScreenshotState>()
+        .session
+        .lock()
+        .as_ref()
+        .filter(|session| session.info.id == id)
+        .map(|session| session.origin)
+        .ok_or("截图已结束")?;
+    if target != "scroll" && target != "wrap" {
+        return Err("未知的截图操作".to_string());
+    }
+    end_session(&app, Some(id));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    if target == "scroll" {
+        let initial = rect
+            .filter(|rect| rect.width >= 20 && rect.height >= 20)
+            .map(|rect| (origin.0 + rect.x, origin.1 + rect.y, rect.width as i32, rect.height as i32));
+        crate::region::trigger(&app, initial, 0);
+    } else {
+        crate::wrap::open_chooser(&app, 0);
+    }
+    Ok(())
 }
 
 pub fn default_dir() -> PathBuf {
@@ -350,10 +378,27 @@ pub fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, Strin
     Ok(output)
 }
 
-fn save_image(app: &AppHandle, rgba: &[u8], width: u32, height: u32) -> Result<String, String> {
+pub fn save_image(app: &AppHandle, rgba: &[u8], width: u32, height: u32) -> Result<String, String> {
+    write_png(app, encode_png(rgba, width, height)?)
+}
+
+/// Encodes RGBA keeping transparency (device frames have transparent surroundings).
+pub fn encode_png_rgba(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let mut output = Vec::new();
+    let mut encoder = png::Encoder::new(&mut output, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().map_err(|error| format!("图片编码失败：{error}"))?;
+    writer.write_image_data(rgba).map_err(|error| format!("图片编码失败：{error}"))?;
+    writer.finish().map_err(|error| format!("图片编码失败：{error}"))?;
+    Ok(output)
+}
+
+/// Writes encoded PNG bytes to a new file in the screenshot folder and returns its path.
+pub fn write_png(app: &AppHandle, bytes: Vec<u8>) -> Result<String, String> {
     let dir = screenshot_dir(&app.state::<AppState>().settings.lock())?;
     fs::create_dir_all(&dir).map_err(|error| format!("无法创建保存文件夹：{error}"))?;
-    let bytes = encode_png(rgba, width, height)?;
     let path = unique_png_path(&dir, &capture::local_timestamp());
     let temp = path.with_extension("png.part");
     fs::write(&temp, bytes).map_err(|error| {

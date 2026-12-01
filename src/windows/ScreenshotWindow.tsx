@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 import { flushSync } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import {
-  Check, Circle, Download, Grid2x2, Keyboard, ListOrdered, MoveUpRight, Pencil, Pin, Pipette, Square, SquareSquare, Type, Undo2, X,
+  Check, Circle, Download, Grid2x2, Keyboard, ListOrdered, MonitorSmartphone, MoveUpRight, Pencil, Pin, Pipette, ScrollText, Square, SquareSquare, Type, Undo2, X,
   type LucideIcon,
 } from "lucide-react";
 import { api, type ScreenRect, type ScreenshotAction, type ScreenshotSession } from "../lib/tauri";
@@ -216,6 +216,17 @@ export function ScreenshotWindow() {
 
   const undo = useCallback(() => { setText(null); setShapes((items) => items.slice(0, -1)); }, []);
 
+  const handoff = useCallback((target: "scroll" | "wrap") => {
+    if (!session || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    void api.screenshotHandoff(session.id, target, target === "scroll" ? selection : null).then(reset).catch((error) => {
+      busyRef.current = false;
+      setBusy(false);
+      setToast({ text: String(error), error: true });
+    });
+  }, [session, selection, reset]);
+
   const chooseTool = useCallback((next: Tool) => {
     commitText();
     setTool(next);
@@ -248,12 +259,14 @@ export function ScreenshotWindow() {
       if (event.key === "Enter") { event.preventDefault(); void finish("copy"); return; }
       if (key === "s") { event.preventDefault(); void finish("save"); return; }
       if (key === "r") { event.preventDefault(); void finish("pin"); return; }
+      if (key === "c") { event.preventDefault(); handoff("scroll"); return; }
+      if (key === "k") { event.preventDefault(); handoff("wrap"); return; }
       const shortcut = TOOLS.find((item) => item.key === event.key);
       if (shortcut) { event.preventDefault(); chooseTool(shortcut.id); }
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [session, selection, popover, cancel, undo, finish, chooseTool]);
+  }, [session, selection, popover, cancel, undo, finish, chooseTool, handoff]);
 
   const beginDrag = (event: ReactPointerEvent, drag: Drag) => {
     dragRef.current = drag;
@@ -445,7 +458,7 @@ export function ScreenshotWindow() {
     onPointerEnter={() => setHovered(id)} onPointerLeave={() => setHovered((value) => (value === id ? null : value))}
     onClick={onClick}><Icon size={20} strokeWidth={1.9} /></button>;
   const tipText = hovered ? ({
-    pin: "贴图 R", undo: "撤销 Ctrl+Z", save: "保存 S", cancel: "退出 Esc", done: "完成 Enter",
+    scroll: "长截图 C", wrap: "带壳截图 K", pin: "贴图 R", undo: "撤销 Ctrl+Z", save: "保存 S", cancel: "退出 Esc", done: "完成 Enter",
   } as Record<string, string>)[hovered] ?? (() => { const item = TOOLS.find((entry) => entry.id === hovered); return item ? `${item.name}${item.key ? ` ${item.key}` : ""}` : ""; })() : "";
 
   return <div className="shot-root" style={{ cursor }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
@@ -477,6 +490,8 @@ export function ScreenshotWindow() {
       onPointerDown={(event) => event.stopPropagation()} onPointerEnter={() => setOverToolbar(true)} onPointerLeave={() => { setOverToolbar(false); setHovered(null); }} onContextMenu={(event) => event.stopPropagation()}>
       {TOOLS.map((item) => toolbarButton(item.id, item.name, item.icon, () => chooseTool(item.id), { pressed: tool === item.id }))}
       <span className="shot-divider" />
+      {toolbarButton("scroll", "长截图", ScrollText, () => handoff("scroll"))}
+      {toolbarButton("wrap", "带壳截图", MonitorSmartphone, () => handoff("wrap"))}
       {toolbarButton("pin", "贴图", Pin, () => void finish("pin"))}
       <span className="shot-divider" />
       {toolbarButton("undo", "撤销", Undo2, undo, { disabled: !shapes.length })}

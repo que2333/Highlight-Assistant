@@ -27,7 +27,9 @@
 5. **截图与贴图（Windows）**
    - 快捷键 `Alt+Z`（可在设置中修改）或托盘菜单开始截图，截图流程参考小旺 AI 截图：框选后在选区旁显示工具栏，工具参数在下方就近展开。
    - 标注支持矩形、圆形、箭头、画笔、马赛克/模糊、文字、高亮、序号和取色，可撤销；完成后复制、保存为 PNG 或固定为可多开的贴图。
-   - OCR、截图翻译/解释、长截图、带壳截图和录屏尚未提供，范围见 [FEATURE_SUPPORT.md](FEATURE_SUPPORT.md)。
+   - 长截图：快捷键 `Alt+C`、托盘菜单或截图工具栏按 `C` 开始，框选后自动滚动拼接，带实时预览。
+   - 带壳截图：托盘菜单或截图工具栏按 `K` 选择电脑、手机或平板外壳。外壳图片来自 [mockuphone](https://github.com/oursky/mockuphone)（Apache-2.0，见 [NOTICE](NOTICE)）。
+   - OCR、截图翻译/解释和录屏暂不提供，范围见 [FEATURE_SUPPORT.md](FEATURE_SUPPORT.md)。
 6. **GitHub Releases 发布入口**
    - 设置页或托盘菜单的「查看发布版本」打开 GitHub Releases，当前 UI 不提供应用内自动下载安装更新。
 

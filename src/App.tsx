@@ -5,6 +5,9 @@ import { QuickAskWindow } from "./windows/QuickAskWindow";
 import { SettingsWindow } from "./windows/SettingsWindow";
 import { ScreenshotWindow } from "./windows/ScreenshotWindow";
 import { PinWindow } from "./windows/PinWindow";
+import { CaptureWindow } from "./windows/CaptureWindow";
+import { ChooseWrapWindow } from "./windows/ChooseWrapWindow";
+import { MobileWrapWindow } from "./windows/MobileWrapWindow";
 
 function getRoute(): string {
   return window.location.hash.replace(/^#/, "") || "/settings";
@@ -30,6 +33,12 @@ export function App() {
       return <ScreenshotWindow />;
     case "/pin":
       return <PinWindow />;
+    case "/capture":
+      return <CaptureWindow />;
+    case "/chooseWrap":
+      return <ChooseWrapWindow />;
+    case "/mobileWrap":
+      return <MobileWrapWindow />;
     case "/settings":
     default:
       return <SettingsWindow />;

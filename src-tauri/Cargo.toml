@@ -1,6 +1,6 @@
 [package]
 name = "liteask"
-version = "0.2.7"
+version = "0.3.0"
 description = "Lightweight AI selection assistant and Quick Ask popup"
 authors = ["LiteAsk"]
 edition = "2021"
@@ -44,6 +44,7 @@ windows = { version = "0.61", features = [
   "Win32_System_Ole",
   "Win32_UI_Accessibility",
   "Win32_Graphics_Gdi",
+  "Win32_Graphics_Dwm",
   "Win32_System_SystemInformation",
 ] }
 

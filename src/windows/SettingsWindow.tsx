@@ -9,7 +9,13 @@ import { ActionDialog, FilterDialog, ProviderDialog, ShortcutDialog } from "../c
 import { SelectionToolbar } from "../components/SelectionToolbar";
 import { ReasoningControl } from "../components/ReasoningControl";
 
-type Dialog = "providers" | "filter" | "action" | "search" | "reset" | "quick-shortcut" | "selection-shortcut" | "screenshot-shortcut" | "models" | null;
+type Dialog = "providers" | "filter" | "action" | "search" | "reset" | "quick-shortcut" | "selection-shortcut" | "screenshot-shortcut" | "scroll-shortcut" | "models" | null;
+const SHORTCUT_DIALOGS = {
+  "quick-shortcut": { title: "快捷问答快捷键", key: "quickAskShortcut" },
+  "selection-shortcut": { title: "取词快捷键", key: "selectionShortcut" },
+  "screenshot-shortcut": { title: "截图快捷键", key: "screenshotShortcut" },
+  "scroll-shortcut": { title: "长截图快捷键", key: "scrollScreenshotShortcut" },
+} as const;
 
 function OpacityControl({ value, onCommit }: { value: number; onCommit: (value: number) => void }) {
   const [draft, setDraft] = useState(value);
@@ -160,7 +166,8 @@ export function SettingsWindow() {
     <SettingGroup title="高级"><SettingRow title="过滤模式" description="使用应用黑名单或白名单控制划词助手的生效范围。"><RadioOptions label="过滤模式" value={settings.selectionFilterMode} options={[{ value: "off", label: "关闭" }, { value: "whitelist", label: "白名单" }, { value: "blacklist", label: "黑名单" }]} onChange={(value) => void commit({ selectionFilterMode: value })} />{settings.selectionFilterMode !== "off" && <button className="cs-icon-button" aria-label="编辑过滤列表" onClick={() => setDialog("filter")}><Pencil size={14} /></button>}</SettingRow></SettingGroup>
     </>}
     {platform === "windows" && <SettingGroup title="截图">
-      <SettingRow title="截图快捷键" description="按下快捷键后框选屏幕区域，可标注、复制、保存或贴图。也可从托盘菜单开始截图。"><button className="cs-button cs-mono" onClick={() => setDialog("screenshot-shortcut")}>{settings.screenshotShortcut}</button></SettingRow>
+      <SettingRow title="截图快捷键" description="按下快捷键后框选屏幕区域，可标注、复制、保存或贴图；工具栏中按 C 转长截图，按 K 选择带壳截图。也可从托盘菜单开始截图。"><button className="cs-button cs-mono" onClick={() => setDialog("screenshot-shortcut")}>{settings.screenshotShortcut}</button></SettingRow>
+      <SettingRow title="长截图快捷键" description="框选需要滚动的区域，点击开始后自动滚动并拼接。也可从托盘菜单开始长截图或带壳截图。"><button className="cs-button cs-mono" onClick={() => setDialog("scroll-shortcut")}>{settings.scrollScreenshotShortcut || "未设置"}</button></SettingRow>
       <SettingRow title="截图时隐藏本应用窗口" description="截图前暂时隐藏设置、快捷问答和划词结果窗口，结束后恢复。贴图不会被隐藏。"><Switch label="截图时隐藏本应用窗口" checked={settings.screenshotHideWindows} onChange={(value) => void commit({ screenshotHideWindows: value })} /></SettingRow>
       <SettingRow title="保存位置" description="截图或贴图保存为 PNG 时写入此文件夹。留空使用默认位置。"><SaveFolderControl value={settings.screenshotSaveDir} onCommit={(value) => void commit({ screenshotSaveDir: value })} onOpen={() => void api.openScreenshotFolder().catch((error) => setStatus({ text: String(error), error: true }))} /></SettingRow>
     </SettingGroup>}
@@ -176,7 +183,7 @@ export function SettingsWindow() {
   {dialog === "providers" && <ProviderDialog settings={settings} onSave={commit} onClose={() => setDialog(null)} />}
   {dialog === "filter" && settings.selectionFilterMode !== "off" && <FilterDialog mode={settings.selectionFilterMode} values={settings[settings.selectionFilterMode]} onSave={(values) => commit({ [settings.selectionFilterMode]: values })} onClose={() => setDialog(null)} />}
   {dialog === "action" && <ActionDialog action={editingAction} settings={settings} onClose={() => setDialog(null)} onSave={(action) => commit({ customActions: [...settings.customActions.filter((item) => item.id !== action.id), action], selectionActionOrder: settings.selectionActionOrder.includes(action.id) ? settings.selectionActionOrder : [...settings.selectionActionOrder, action.id] })} />}
-  {(dialog === "quick-shortcut" || dialog === "selection-shortcut" || dialog === "screenshot-shortcut") && <ShortcutDialog title={dialog === "quick-shortcut" ? "快捷问答快捷键" : dialog === "screenshot-shortcut" ? "截图快捷键" : "取词快捷键"} value={dialog === "quick-shortcut" ? settings.quickAskShortcut : dialog === "screenshot-shortcut" ? settings.screenshotShortcut : settings.selectionShortcut} onSave={(value) => commit(dialog === "quick-shortcut" ? { quickAskShortcut: value } : dialog === "screenshot-shortcut" ? { screenshotShortcut: value } : { selectionShortcut: value })} onClose={() => setDialog(null)} />}
+  {dialog && dialog in SHORTCUT_DIALOGS && (() => { const item = SHORTCUT_DIALOGS[dialog as keyof typeof SHORTCUT_DIALOGS]; return <ShortcutDialog title={item.title} value={settings[item.key]} onSave={(value) => commit({ [item.key]: value })} onClose={() => setDialog(null)} />; })()}
   {dialog === "search" && <Modal title="搜索设置" onClose={() => setDialog(null)} footer={<><button className="cs-button" onClick={() => setDialog(null)}>取消</button><button className="cs-button cs-button-primary" disabled={!/^https?:\/\//.test(searchUrl) || !searchUrl.includes("{{text}}") } onClick={() => void commit({ searchUrl }).then((saved) => { if (saved) setDialog(null); })}>确定</button></>}><label className="cs-field">搜索地址<input className="cs-input" value={searchUrl} onChange={(event) => setSearchUrl(event.target.value)} /><span className="cs-field-hint">使用 HTTP(S) 地址，并以 {"{{text}}"} 代表搜索关键词。</span></label></Modal>}
   {dialog === "reset" && <Modal title="重置功能" onClose={() => setDialog(null)} footer={<><button className="cs-button" onClick={() => setDialog(null)}>取消</button><button className="cs-button cs-button-primary" onClick={() => void commit({ selectionActions: ["explain", "translate", "search", "copy"], selectionActionOrder: DEFAULT_ACTION_ORDER, customActions: [] }).then((saved) => { if (saved) setDialog(null); })}>重置</button></>}><p>恢复默认功能与顺序，并删除所有自定义功能？模型服务和其他设置会保留。</p></Modal>}
   {dialog === "models" && <Modal title="模型设置" onClose={() => setDialog(null)}><div className="cs-fields"><SettingRow title="目标语言"><select className="cs-select" aria-label="默认目标语言" value={settings.translateTargetLang} onChange={(event) => void commit({ translateTargetLang: event.target.value })}><option value="zh-CN">中文（简体）</option><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option><option value="fr">法语</option></select></SettingRow>{effortSelect("translateReasoningEffort", "翻译思考强度")}{effortSelect("explainReasoningEffort", "其他功能思考强度")}{effortSelect("quickAskReasoningEffort", "快捷问答思考强度")}<SettingRow title="显示思考过程"><Switch label="显示思考过程" checked={settings.showReasoning} onChange={(value) => void commit({ showReasoning: value })} /></SettingRow></div></Modal>}
