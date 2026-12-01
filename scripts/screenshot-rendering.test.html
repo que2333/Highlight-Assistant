@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>截图像素回归检查</title>
+<body>
+<h1>截图像素回归检查</h1>
+<pre id="results">运行中</pre>
+<script type="module">
+import { drawScene, renderRegion } from '/src/lib/screenshot.ts';
+
+const source = document.createElement('canvas');
+source.width = 400;
+source.height = 300;
+const sourceContext = source.getContext('2d');
+const pattern = sourceContext.createImageData(source.width, source.height);
+for (let pixelY = 0; pixelY < source.height; pixelY++) {
+  for (let pixelX = 0; pixelX < source.width; pixelX++) {
+    const offset = (pixelY * source.width + pixelX) * 4;
+    pattern.data.set([(pixelX * 37) % 256, (pixelY * 29) % 256, (pixelX + pixelY) % 256, 255], offset);
+  }
+}
+sourceContext.putImageData(pattern, 0, 0);
+
+const region = { x: 120, y: 80, width: 200, height: 150 };
+const original = renderRegion(source, region, []);
+const results = [];
+const pixel = (pixels, pointX, pointY) => pixels.slice((pointY * region.width + pointX) * 4, (pointY * region.width + pointX + 1) * 4);
+const same = (first, second) => first.every((value, index) => value === second[index]);
+const assert = (condition, message) => { if (!condition) throw new Error(message); };
+const check = (name, test) => {
+  try { test(); results.push(`PASS ${name}`); }
+  catch (error) { results.push(`FAIL ${name}: ${error.message}`); }
+};
+const brush = {
+  kind: 'mosaic', mode: 'pixel', size: 10, width: 20,
+  x1: 150, y1: 130, x2: 250, y2: 130, points: [150, 130, 200, 130, 250, 130],
+};
+
+check('非零选区原点下，笔刷位置正确且区域外像素不变', () => {
+  const output = renderRegion(source, region, [brush]);
+  assert(!same(pixel(output, 80, 50), pixel(original, 80, 50)), '笔刷中心没有产生像素化');
+  for (let pointY = 0; pointY < region.height; pointY++) {
+    for (let pointX = 0; pointX < region.width; pointX++) {
+      if (pointX < 19 || pointX > 141 || pointY < 39 || pointY > 61) {
+        assert(same(pixel(output, pointX, pointY), pixel(original, pointX, pointY)), `笔刷范围外被修改 ${pointX},${pointY}`);
+      }
+    }
+  }
+});
+
+check('像素块使用全部源像素的平均色', () => {
+  const output = renderRegion(source, region, [{ ...brush, points: undefined, x1: 120, y1: 80, x2: 320, y2: 230 }]);
+  const expected = [0, 0, 0, 255];
+  for (let pointY = 40; pointY < 50; pointY++) {
+    for (let pointX = 40; pointX < 50; pointX++) {
+      const values = pixel(original, pointX, pointY);
+      for (let channel = 0; channel < 3; channel++) expected[channel] += values[channel] / 100;
+    }
+  }
+  assert(same(pixel(output, 45, 45), expected.map(Math.round)), '像素块平均色错误');
+});
+
+check('单击产生圆形马赛克笔点', () => {
+  const output = renderRegion(source, region, [{ ...brush, points: [200, 130] }]);
+  assert(!same(pixel(output, 80, 50), pixel(original, 80, 50)), '单击没有效果');
+  assert(same(pixel(output, 80, 20), pixel(original, 80, 20)), '单击范围外被修改');
+});
+
+check('反向绘制和越过选区边缘的矩形正确裁剪', () => {
+  const output = renderRegion(source, region, [{ ...brush, points: undefined, x1: 180, y1: 140, x2: 90, y2: 60 }]);
+  assert(!same(pixel(output, 20, 20), pixel(original, 20, 20)), '矩形没有效果');
+  assert(same(pixel(output, 100, 100), pixel(original, 100, 100)), '矩形外被修改');
+});
+
+check('模糊贴近选区边缘时保持不透明，遮罩范围外不变', () => {
+  const output = renderRegion(source, region, [{ ...brush, mode: 'blur', size: 15, points: undefined, x1: 120, y1: 80, x2: 200, y2: 150 }]);
+  assert(!same(pixel(output, 20, 20), pixel(original, 20, 20)), '模糊没有效果');
+  assert(same(pixel(output, 120, 100), pixel(original, 120, 100)), '模糊范围外被修改');
+  for (let offset = 3; offset < output.length; offset += 4) assert(output[offset] === 255, '导出出现透明像素');
+});
+
+check('重复涂抹同一条路径保持相同像素网格', () => {
+  const once = renderRegion(source, region, [brush]);
+  const twice = renderRegion(source, region, [brush, brush]);
+  assert(same(pixel(once, 80, 50), pixel(twice, 80, 50)), '重复涂抹改变了实心区域像素');
+});
+
+check('预览和导出逐字节一致，叠加标注保留', () => {
+  const shapes = [brush, { kind: 'rect', x1: 170, y1: 120, x2: 210, y2: 150, color: '#F22B24', width: 3, fill: true, radius: 0 }];
+  const preview = document.createElement('canvas');
+  preview.width = region.width;
+  preview.height = region.height;
+  const context = preview.getContext('2d');
+  drawScene(context, source, region, shapes);
+  const visible = context.getImageData(0, 0, region.width, region.height).data;
+  const exported = renderRegion(source, region, shapes);
+  assert(same(visible, exported), '导出和预览不一致');
+  assert(same(pixel(exported, 70, 50), [242, 43, 36, 255]), '叠加标注丢失');
+});
+
+document.getElementById('results').textContent = results.join('\n');
+document.body.dataset.result = results.every(result => result.startsWith('PASS')) ? 'pass' : 'fail';
+</script>
+</body>
+</html>

@@ -12,7 +12,7 @@ export type Shape =
   | Box & { kind: "rect"; color: string; width: number; fill: boolean; radius: number }
   | Box & { kind: "ellipse"; color: string; width: number; fill: boolean }
   | Box & { kind: "arrow"; color: string; width: number }
-  | Box & { kind: "mosaic"; mode: "pixel" | "blur"; size: number }
+  | Box & { kind: "mosaic"; mode: "pixel" | "blur"; size: number; points?: number[]; width?: number }
   | Box & { kind: "highlight"; mode: "dim" | "blur"; size: number }
   | { kind: "pen"; points: number[]; color: string; width: number }
   | { kind: "text"; x: number; y: number; text: string; color: string; size: number }
@@ -87,6 +87,7 @@ export function placeToolbar(selection: ScreenRect, size: { width: number; heigh
 
 export function shapeIsVisible(shape: Shape) {
   if (shape.kind === "pen") return shape.points.length >= 2;
+  if (shape.kind === "mosaic" && shape.points) return shape.points.length >= 2;
   if (shape.kind === "text") return shape.text.trim().length > 0;
   if (shape.kind === "number") return true;
   if (shape.kind === "arrow") return Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1) >= 4;
@@ -120,36 +121,112 @@ function localRect(box: Box, region: ScreenRect): ScreenRect | null {
   return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
 }
 
-function drawMosaic(context: CanvasRenderingContext2D, shape: Extract<Shape, { kind: "mosaic" }>, region: ScreenRect) {
-  const rect = localRect(shape, region);
-  if (!rect) return;
-  const source = context.canvas;
-  if (shape.mode === "pixel") {
-    const cell = Math.max(2, shape.size);
-    const columns = Math.max(1, Math.round(rect.width / cell));
-    const rows = Math.max(1, Math.round(rect.height / cell));
-    const { canvas, context: small } = scratch(columns, rows);
-    small.imageSmoothingEnabled = true;
-    small.imageSmoothingQuality = "medium";
-    small.drawImage(source, rect.x, rect.y, rect.width, rect.height, 0, 0, columns, rows);
-    context.imageSmoothingEnabled = false;
-    context.drawImage(canvas, 0, 0, columns, rows, rect.x, rect.y, rect.width, rect.height);
-    context.imageSmoothingEnabled = true;
-    return;
+function drawMosaic(context: CanvasRenderingContext2D, source: HTMLCanvasElement, shape: Extract<Shape, { kind: "mosaic" }>, region: ScreenRect) {
+  const rect = shape.points ? null : localRect(shape, region);
+  if (!shape.points && !rect) return;
+  const cell = shape.mode === "pixel" ? Math.max(2, Math.round(shape.size)) : 1;
+  const effectPadding = shape.mode === "blur" ? Math.ceil(shape.size * 3) : cell;
+  const padding = effectPadding + (shape.points ? Math.ceil((shape.width ?? shape.size) / 2) : 0);
+  const points = shape.points ?? [];
+  let left = rect?.x ?? points[0];
+  let top = rect?.y ?? points[1];
+  let right = rect ? rect.x + rect.width : points[0];
+  let bottom = rect ? rect.y + rect.height : points[1];
+  for (let index = 2; index < points.length; index += 2) {
+    left = Math.min(left, points[index]);
+    top = Math.min(top, points[index + 1]);
+    right = Math.max(right, points[index]);
+    bottom = Math.max(bottom, points[index + 1]);
   }
-  const pad = Math.ceil(shape.size * 2);
-  const sx = Math.max(0, rect.x - pad);
-  const sy = Math.max(0, rect.y - pad);
-  const sw = Math.min(source.width, rect.x + rect.width + pad) - sx;
-  const sh = Math.min(source.height, rect.y + rect.height + pad) - sy;
-  const { canvas, context: copy } = scratch(sw, sh);
-  copy.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
+  if (shape.points) {
+    left -= region.x;
+    right -= region.x;
+    top -= region.y;
+    bottom -= region.y;
+  }
+  const cropX = Math.max(0, Math.floor((left - padding) / cell) * cell);
+  const cropY = Math.max(0, Math.floor((top - padding) / cell) * cell);
+  const cropRight = Math.min(region.width, Math.ceil((right + padding) / cell) * cell);
+  const cropBottom = Math.min(region.height, Math.ceil((bottom + padding) / cell) * cell);
+  const cropWidth = cropRight - cropX;
+  const cropHeight = cropBottom - cropY;
+  if (cropWidth <= 0 || cropHeight <= 0) return;
+  const base = document.createElement("canvas");
+  base.width = Math.max(1, cropWidth);
+  base.height = Math.max(1, cropHeight);
+  const baseContext = base.getContext("2d", { willReadFrequently: true })!;
+  baseContext.drawImage(source, region.x + cropX, region.y + cropY, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
+  let effect: HTMLCanvasElement;
+  if (shape.mode === "pixel") {
+    const pixels = baseContext.getImageData(0, 0, cropWidth, cropHeight).data;
+    for (let blockY = 0; blockY < cropHeight; blockY += cell) {
+      for (let blockX = 0; blockX < cropWidth; blockX += cell) {
+        const blockRight = Math.min(blockX + cell, cropWidth);
+        const blockBottom = Math.min(blockY + cell, cropHeight);
+        let red = 0;
+        let green = 0;
+        let blue = 0;
+        for (let pixelY = blockY; pixelY < blockBottom; pixelY++) {
+          for (let pixelX = blockX; pixelX < blockRight; pixelX++) {
+            const offset = (pixelY * cropWidth + pixelX) * 4;
+            red += pixels[offset];
+            green += pixels[offset + 1];
+            blue += pixels[offset + 2];
+          }
+        }
+        const count = (blockRight - blockX) * (blockBottom - blockY);
+        baseContext.fillStyle = `rgb(${Math.round(red / count)} ${Math.round(green / count)} ${Math.round(blue / count)})`;
+        baseContext.fillRect(blockX, blockY, blockRight - blockX, blockBottom - blockY);
+      }
+    }
+    effect = base;
+  } else {
+    const padding = Math.ceil(shape.size * 3);
+    const padded = document.createElement("canvas");
+    padded.width = base.width + padding * 2;
+    padded.height = base.height + padding * 2;
+    const paddedContext = padded.getContext("2d")!;
+    const columns = [[0, 1, 0, padding], [0, base.width, padding, base.width], [base.width - 1, 1, padding + base.width, padding]];
+    const rows = [[0, 1, 0, padding], [0, base.height, padding, base.height], [base.height - 1, 1, padding + base.height, padding]];
+    for (const [sourceX, sourceWidth, targetX, targetWidth] of columns) {
+      for (const [sourceY, sourceHeight, targetY, targetHeight] of rows) {
+        paddedContext.drawImage(base, sourceX, sourceY, sourceWidth, sourceHeight, targetX, targetY, targetWidth, targetHeight);
+      }
+    }
+    effect = document.createElement("canvas");
+    effect.width = Math.max(1, cropWidth);
+    effect.height = Math.max(1, cropHeight);
+    const effectContext = effect.getContext("2d")!;
+    effectContext.filter = `blur(${shape.size}px)`;
+    effectContext.drawImage(padded, -padding, -padding);
+  }
+  const effectContext = effect.getContext("2d")!;
+  effectContext.filter = "none";
+  effectContext.globalCompositeOperation = "destination-in";
+  effectContext.beginPath();
+  if (shape.points && shape.points.length >= 2) {
+    effectContext.moveTo(shape.points[0] - region.x - cropX, shape.points[1] - region.y - cropY);
+    for (let index = 2; index < shape.points.length; index += 2) {
+      effectContext.lineTo(shape.points[index] - region.x - cropX, shape.points[index + 1] - region.y - cropY);
+    }
+    effectContext.lineWidth = shape.width ?? shape.size;
+    effectContext.lineCap = "round";
+    effectContext.lineJoin = "round";
+    effectContext.strokeStyle = "white";
+    if (shape.points.length === 2) {
+      effectContext.beginPath();
+      effectContext.arc(shape.points[0] - region.x - cropX, shape.points[1] - region.y - cropY, (shape.width ?? shape.size) / 2, 0, Math.PI * 2);
+      effectContext.fillStyle = "white";
+      effectContext.fill();
+    } else effectContext.stroke();
+  } else {
+    effectContext.rect(rect!.x - cropX, rect!.y - cropY, rect!.width, rect!.height);
+    effectContext.fillStyle = "white";
+    effectContext.fill();
+  }
+  effectContext.filter = "none";
   context.save();
-  context.beginPath();
-  context.rect(rect.x, rect.y, rect.width, rect.height);
-  context.clip();
-  context.filter = `blur(${shape.size}px)`;
-  context.drawImage(canvas, 0, 0, sw, sh, sx, sy, sw, sh);
+  context.drawImage(effect, cropX, cropY);
   context.restore();
 }
 
@@ -175,7 +252,7 @@ function drawHighlights(context: CanvasRenderingContext2D, shapes: Extract<Shape
 }
 
 function readableOn(color: string) {
-  return ["#ffffff", "#faad14"].includes(color.toLowerCase()) ? "#1f1f1f" : "#ffffff";
+  return ["#ffffff", "#faad14", "#ffbe00"].includes(color.toLowerCase()) ? "#1f1f1f" : "#ffffff";
 }
 
 function drawVector(context: CanvasRenderingContext2D, shape: Shape) {
@@ -274,7 +351,7 @@ export function drawScene(context: CanvasRenderingContext2D, source: HTMLCanvasE
   context.filter = "none";
   context.clearRect(0, 0, region.width, region.height);
   context.drawImage(source, region.x, region.y, region.width, region.height, 0, 0, region.width, region.height);
-  for (const shape of shapes) if (shape.kind === "mosaic") drawMosaic(context, shape, region);
+  for (const shape of shapes) if (shape.kind === "mosaic") drawMosaic(context, source, shape, region);
   drawHighlights(context, shapes.filter((shape): shape is Extract<Shape, { kind: "highlight" }> => shape.kind === "highlight"), region);
   context.translate(-region.x, -region.y);
   for (const shape of shapes) drawVector(context, shape);

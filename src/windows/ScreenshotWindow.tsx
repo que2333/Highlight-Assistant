@@ -19,26 +19,26 @@ const TOOLS: { id: Tool; name: string; icon: LucideIcon; key?: string }[] = [
   { id: "mosaic", name: "马赛克", icon: Grid2x2, key: "5" },
   { id: "text", name: "文字", icon: Type, key: "6" },
   { id: "highlight", name: "高亮", icon: SquareSquare, key: "7" },
-  { id: "number", name: "序号", icon: ListOrdered },
-  { id: "pipette", name: "取色", icon: Pipette },
+  { id: "number", name: "序号", icon: ListOrdered, key: "8" },
+  { id: "pipette", name: "取色", icon: Pipette, key: "9" },
 ];
 const COLORS = [
-  { value: "#f5222d", name: "红色" }, { value: "#faad14", name: "黄色" }, { value: "#52c41a", name: "绿色" },
-  { value: "#1677ff", name: "蓝色" }, { value: "#000000", name: "黑色" }, { value: "#ffffff", name: "白色" },
+  { value: "#F22B24", name: "红色" }, { value: "#027FFF", name: "蓝色" }, { value: "#05A532", name: "绿色" },
+  { value: "#FFBE00", name: "黄色" }, { value: "#000000", name: "黑色" }, { value: "#999999", name: "灰色" },
+  { value: "#FFFFFF", name: "白色" },
 ];
-const STROKES = [{ value: 2, dot: 4, name: "细" }, { value: 4, dot: 7, name: "中" }, { value: 6, dot: 10, name: "粗" }];
+const STROKES = [{ value: 3, dot: 6, name: "细" }, { value: 6, dot: 10, name: "中" }, { value: 9, dot: 16, name: "粗" }];
 const TEXT_SIZES = [{ value: 14, dot: 4, name: "小" }, { value: 18, dot: 7, name: "中" }, { value: 24, dot: 10, name: "大" }];
 const NUMBER_SIZES = [{ value: 10, dot: 4, name: "小" }, { value: 13, dot: 7, name: "中" }, { value: 16, dot: 10, name: "大" }];
-const EFFECT_SIZES = [{ value: 6, dot: 4, name: "弱" }, { value: 10, dot: 7, name: "中" }, { value: 16, dot: 10, name: "强" }];
 const DIM = "rgb(0 0 0 / 0.35)";
 
 interface Options {
   color: string; stroke: number; rectFill: boolean; rectRounded: boolean; ellipseFill: boolean;
-  mosaicMode: "pixel" | "blur"; mosaicSize: number; highlightMode: "dim" | "blur"; textSize: number; numberSize: number;
+  mosaicMode: "pixel" | "blur"; mosaicSize: number; mosaicRect: boolean; highlightMode: "dim" | "blur"; textSize: number; numberSize: number;
 }
 const DEFAULT_OPTIONS: Options = {
-  color: "#f5222d", stroke: 4, rectFill: false, rectRounded: false, ellipseFill: false,
-  mosaicMode: "pixel", mosaicSize: 10, highlightMode: "dim", textSize: 18, numberSize: 13,
+  color: "#F22B24", stroke: 3, rectFill: false, rectRounded: true, ellipseFill: false,
+  mosaicMode: "pixel", mosaicSize: 5, mosaicRect: false, highlightMode: "dim", textSize: 18, numberSize: 13,
 };
 
 type Drag =
@@ -56,6 +56,7 @@ export function ScreenshotWindow() {
   const workRef = useRef<HTMLCanvasElement>(null);
   const magnifierRef = useRef<HTMLCanvasElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const buttonRefs = useRef(new Map<string, HTMLButtonElement>());
   const pixelsRef = useRef<Uint8ClampedArray | null>(null);
   const loadingRef = useRef(0);
@@ -77,6 +78,7 @@ export function ScreenshotWindow() {
   const [overToolbar, setOverToolbar] = useState(false);
   const [hovered, setHovered] = useState<string | null>(null);
   const [toolbarSize, setToolbarSize] = useState({ width: 520, height: 44 });
+  const [popoverSize, setPopoverSize] = useState({ width: 360, height: 40 });
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -159,6 +161,10 @@ export function ScreenshotWindow() {
     if (!toolbar) return;
     const next = { width: toolbar.offsetWidth, height: toolbar.offsetHeight };
     if (next.width !== toolbarSize.width || next.height !== toolbarSize.height) setToolbarSize(next);
+    const panel = popoverRef.current;
+    if (panel && (panel.offsetWidth !== popoverSize.width || panel.offsetHeight !== popoverSize.height)) {
+      setPopoverSize({ width: panel.offsetWidth, height: panel.offsetHeight });
+    }
   });
 
   const toImage = (event: { clientX: number; clientY: number }): Point => ({
@@ -212,10 +218,9 @@ export function ScreenshotWindow() {
 
   const chooseTool = useCallback((next: Tool) => {
     commitText();
-    if (tool === next) { setTool(null); setPopover(false); return; }
     setTool(next);
     setPopover(next !== "pipette");
-  }, [tool, commitText]);
+  }, [commitText]);
 
   const copyColor = (point: Point) => {
     const pixel = pixelAt(point);
@@ -226,7 +231,7 @@ export function ScreenshotWindow() {
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (!session || event.target instanceof HTMLTextAreaElement) return;
+      if (!session || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return;
       const key = event.key.toLowerCase();
       if (event.key === "Escape") {
         event.preventDefault();
@@ -263,7 +268,11 @@ export function ScreenshotWindow() {
       case "ellipse": return { kind: "ellipse", ...box, color: options.color, width: options.stroke * dpr, fill: options.ellipseFill };
       case "arrow": return { kind: "arrow", ...box, color: options.color, width: options.stroke * dpr };
       case "pen": return { kind: "pen", points: [point.x, point.y], color: options.color, width: options.stroke * dpr };
-      case "mosaic": return { kind: "mosaic", ...box, mode: options.mosaicMode, size: options.mosaicSize * dpr };
+      case "mosaic": {
+        const size = options.mosaicSize * (options.mosaicMode === "pixel" ? 5 : 10) * dpr;
+        return { kind: "mosaic", ...box, mode: options.mosaicMode, size,
+          ...(options.mosaicRect ? {} : { points: [point.x, point.y], width: options.stroke * 5 * dpr }) };
+      }
       case "highlight": return { kind: "highlight", ...box, mode: options.highlightMode, size: 8 * dpr };
       default: return null;
     }
@@ -313,6 +322,10 @@ export function ScreenshotWindow() {
         const last = shape.points.length - 2;
         if (Math.hypot(shape.points[last] - bounded.x, shape.points[last + 1] - bounded.y) < dpr) return;
         next = { ...shape, points: [...shape.points, bounded.x, bounded.y] };
+      } else if (shape.kind === "mosaic" && shape.points) {
+        const last = shape.points.length - 2;
+        if (Math.hypot(shape.points[last] - bounded.x, shape.points[last + 1] - bounded.y) < dpr) return;
+        next = { ...shape, points: [...shape.points, bounded.x, bounded.y] };
       } else if ("x2" in shape) next = { ...shape, x2: bounded.x, y2: bounded.y };
       draftRef.current = next;
       setDraft(next);
@@ -346,6 +359,7 @@ export function ScreenshotWindow() {
     event.preventDefault();
     if (!session || busy || dragRef.current) return;
     if (text) { commitText(); return; }
+    if (tool) { setTool(null); setPopover(false); return; }
     if (!selection) { cancel(); return; }
     if (!shapes.length) { setSelection(null); setTool(null); setPopover(false); }
   };
@@ -359,7 +373,7 @@ export function ScreenshotWindow() {
   const toolbarPosition = selectionCss ? placeToolbar(selectionCss, toolbarSize, bounds) : null;
   const activeButton = tool ? buttonRefs.current.get(tool) : null;
   const popoverTop = toolbarPosition ? toolbarPosition.top + toolbarSize.height + 6 : 0;
-  const popoverFlip = toolbarPosition && popoverTop + 44 > bounds.y + bounds.height;
+  const popoverFlip = toolbarPosition && popoverTop + popoverSize.height > bounds.y + bounds.height;
   const hoveredButton = hovered ? buttonRefs.current.get(hovered) : null;
   const tipAbove = toolbarPosition ? toolbarPosition.top - 34 >= bounds.y : false;
   const showMagnifier = !!pointer && !overToolbar && !text && (!selection || dragMode === "create" || dragMode === "resize" || tool === "pipette");
@@ -417,7 +431,7 @@ export function ScreenshotWindow() {
       case "rect": return <>{segment([{ value: false, label: "描边" }, { value: true, label: "填充" }], options.rectFill, (rectFill) => set({ rectFill }), "矩形样式")}{segment([{ value: false, label: "直角" }, { value: true, label: "圆角" }], options.rectRounded, (rectRounded) => set({ rectRounded }), "矩形边角")}{!options.rectFill && optionDots(STROKES, options.stroke, (stroke) => set({ stroke }), "线宽")}<span className="shot-sep" />{colorPicker}</>;
       case "ellipse": return <>{segment([{ value: false, label: "描边" }, { value: true, label: "填充" }], options.ellipseFill, (ellipseFill) => set({ ellipseFill }), "圆形样式")}{!options.ellipseFill && optionDots(STROKES, options.stroke, (stroke) => set({ stroke }), "线宽")}<span className="shot-sep" />{colorPicker}</>;
       case "arrow": case "pen": return <>{optionDots(STROKES, options.stroke, (stroke) => set({ stroke }), "线宽")}<span className="shot-sep" />{colorPicker}</>;
-      case "mosaic": return <>{segment([{ value: "pixel" as const, label: "马赛克" }, { value: "blur" as const, label: "模糊" }], options.mosaicMode, (mosaicMode) => set({ mosaicMode }), "马赛克样式")}{optionDots(EFFECT_SIZES, options.mosaicSize, (mosaicSize) => set({ mosaicSize }), "强度")}</>;
+      case "mosaic": return <>{segment([{ value: "pixel" as const, label: "马赛克" }, { value: "blur" as const, label: "模糊" }], options.mosaicMode, (mosaicMode) => set({ mosaicMode }), "马赛克样式")}{optionDots(STROKES, options.stroke, (stroke) => set({ stroke }), "笔触宽度")}<span className="shot-sep" />{segment([{ value: false, label: "画笔" }, { value: true, label: "矩形" }], options.mosaicRect, (mosaicRect) => set({ mosaicRect }), "马赛克范围")}<label className="shot-range-option">像素<input aria-label="马赛克像素大小" type="range" min="1" max="10" value={options.mosaicSize} onChange={(event) => set({ mosaicSize: Number(event.target.value) })} /><span>{options.mosaicSize}</span></label></>;
       case "highlight": return <>{segment([{ value: "dim" as const, label: "变暗" }, { value: "blur" as const, label: "模糊" }], options.highlightMode, (highlightMode) => set({ highlightMode }), "背景效果")}<span className="shot-option-hint">框选的区域保持清晰</span></>;
       case "text": return <>{optionDots(TEXT_SIZES, options.textSize, (textSize) => set({ textSize }), "字号")}<span className="shot-sep" />{colorPicker}</>;
       case "number": return <>{optionDots(NUMBER_SIZES, options.numberSize, (numberSize) => set({ numberSize }), "大小")}<span className="shot-sep" />{colorPicker}</>;
@@ -435,7 +449,7 @@ export function ScreenshotWindow() {
   } as Record<string, string>)[hovered] ?? (() => { const item = TOOLS.find((entry) => entry.id === hovered); return item ? `${item.name}${item.key ? ` ${item.key}` : ""}` : ""; })() : "";
 
   return <div className="shot-root" style={{ cursor }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
-    onMouseDown={(event) => { if (!(event.target as HTMLElement).closest("textarea")) event.preventDefault(); }}
+    onMouseDown={(event) => { if (!(event.target as HTMLElement).closest("textarea,input,button")) event.preventDefault(); }}
     onPointerLeave={() => { if (!dragRef.current) setPointer(null); }} onContextMenu={onContextMenu}>
     <canvas ref={bgRef} className="shot-bg" style={{ width: css(width), height: css(height) }} />
     {!selectionCss && <div className="shot-dim" style={{ background: DIM }} />}
@@ -470,8 +484,8 @@ export function ScreenshotWindow() {
       {toolbarButton("cancel", "退出", X, cancel)}
       {toolbarButton("done", "完成", Check, () => void finish("copy"))}
     </div>}
-    {showToolbar && toolbarPosition && popover && toolInfo && activeButton && <div className="shot-popover" role="dialog" aria-label={`${toolInfo.name}设置`}
-      style={{ left: clamp(toolbarPosition.left + activeButton.offsetLeft - 6, bounds.x + 8, bounds.x + bounds.width - 8 - 360), top: popoverFlip ? toolbarPosition.top - 6 - 40 : popoverTop }}
+    {showToolbar && toolbarPosition && popover && toolInfo && activeButton && <div ref={popoverRef} className="shot-popover" role="dialog" aria-label={`${toolInfo.name}设置`}
+      style={{ left: clamp(toolbarPosition.left + activeButton.offsetLeft - 6, bounds.x + 8, Math.max(bounds.x + 8, bounds.x + bounds.width - 8 - popoverSize.width)), top: popoverFlip ? toolbarPosition.top - 6 - popoverSize.height : popoverTop }}
       onPointerDown={(event) => event.stopPropagation()} onPointerEnter={() => setOverToolbar(true)} onPointerLeave={() => setOverToolbar(false)} onContextMenu={(event) => event.stopPropagation()}>
       <span className="shot-popover-title">{toolInfo.name}</span>
       {toolInfo.key && <><span className="shot-sep" /><span className="shot-key" title="快捷键"><Keyboard size={16} strokeWidth={1.9} /><kbd>{toolInfo.key}</kbd></span></>}

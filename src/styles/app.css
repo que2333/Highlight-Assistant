@@ -471,6 +471,9 @@ body.screenshot-body { overflow: hidden; background: #000; }
 .shot-segment button { height: 24px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: #595959; font-size: 12px; }
 .shot-segment button[aria-checked="true"] { background: #fff; color: #1f1f1f; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
 .shot-option-hint { color: #8c8c8c; font-size: 12px; }
+.shot-range-option { display: inline-flex; align-items: center; gap: 6px; color: #595959; font-size: 12px; }
+.shot-range-option input { width: 84px; height: 16px; margin: 0; accent-color: #1677ff; }
+.shot-range-option span { min-width: 12px; color: #1f1f1f; text-align: right; }
 .shot-tip { position: absolute; z-index: 12; padding: 4px 8px; border-radius: 6px; background: #191919; color: #fff; font-size: 12px; line-height: 18px; white-space: nowrap; transform: translateX(-50%); pointer-events: none; }
 .shot-magnifier { position: absolute; z-index: 13; width: 128px; padding: 4px; border-radius: 6px; background: rgb(25 25 25 / 0.92); color: #fff; font-size: 11px; line-height: 16px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); pointer-events: none; }
 .shot-magnifier canvas { display: block; width: 120px; height: 90px; border-radius: 3px; }
