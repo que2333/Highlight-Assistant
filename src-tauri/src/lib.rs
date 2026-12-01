@@ -1,6 +1,8 @@
 mod ai;
 mod action_windows;
+mod capture;
 mod config;
+mod screenshot;
 mod selection;
 
 use ai::{AiManager, ChatMessage};
@@ -10,7 +12,7 @@ use parking_lot::Mutex;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{IsMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, State, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
@@ -84,13 +86,24 @@ fn save_app_settings(
     if new_settings.selection_shortcut == new_settings.quick_ask_shortcut {
         return Err("取词快捷键不能与快捷问答快捷键相同".to_string());
     }
+    let screenshot_shortcut = new_settings.screenshot_shortcut.as_str();
+    if !screenshot_shortcut.is_empty()
+        && [new_settings.quick_ask_shortcut.as_str(), new_settings.selection_shortcut.as_str()]
+            .iter()
+            .any(|other| other.trim().eq_ignore_ascii_case(screenshot_shortcut))
+    {
+        return Err("截图快捷键不能与快捷问答或取词快捷键相同".to_string());
+    }
+    screenshot::screenshot_dir(&new_settings)?;
     let old_shortcut = state.current_shortcut.lock().clone();
     let was_paused = state.shortcut_recording.load(Ordering::SeqCst);
     new_settings.action_window_size = old_settings.action_window_size;
     let _ = app.global_shortcut().unregister(old_settings.selection_shortcut.as_str());
+    unregister_screenshot_shortcut(&app, &old_settings.screenshot_shortcut);
     if new_settings.quick_ask_shortcut != old_shortcut || was_paused {
         if let Err(error) = reregister_shortcut(&app, &old_shortcut, &new_settings.quick_ask_shortcut) {
             let _ = register_selection_shortcut(&app, &old_settings);
+            let _ = register_screenshot_shortcut(&app, &old_settings.screenshot_shortcut);
             return Err(error);
         }
         *state.current_shortcut.lock() = new_settings.quick_ask_shortcut.clone();
@@ -99,12 +112,23 @@ fn save_app_settings(
         let _ = reregister_shortcut(&app, &new_settings.quick_ask_shortcut, &old_shortcut);
         *state.current_shortcut.lock() = old_shortcut;
         let _ = register_selection_shortcut(&app, &old_settings);
+        let _ = register_screenshot_shortcut(&app, &old_settings.screenshot_shortcut);
+        return Err(error);
+    }
+    if let Err(error) = register_screenshot_shortcut(&app, &new_settings.screenshot_shortcut) {
+        let _ = app.global_shortcut().unregister(new_settings.selection_shortcut.as_str());
+        let _ = reregister_shortcut(&app, &new_settings.quick_ask_shortcut, &old_shortcut);
+        *state.current_shortcut.lock() = old_shortcut;
+        let _ = register_selection_shortcut(&app, &old_settings);
+        let _ = register_screenshot_shortcut(&app, &old_settings.screenshot_shortcut);
         return Err(error);
     }
     if let Err(error) = save_settings(&new_settings) {
         let _ = app.global_shortcut().unregister(new_settings.selection_shortcut.as_str());
+        unregister_screenshot_shortcut(&app, &new_settings.screenshot_shortcut);
         let _ = reregister_shortcut(&app, &new_settings.quick_ask_shortcut, &old_settings.quick_ask_shortcut);
         let _ = register_selection_shortcut(&app, &old_settings);
+        let _ = register_screenshot_shortcut(&app, &old_settings.screenshot_shortcut);
         *state.current_shortcut.lock() = old_settings.quick_ask_shortcut;
         return Err(error);
     }
@@ -142,6 +166,8 @@ fn save_app_settings(
     *state.startup_warning.lock() = if !new_settings.quick_ask_shortcut.trim().is_empty()
         && !app.global_shortcut().is_registered(new_settings.quick_ask_shortcut.as_str()) {
         Some("快捷问答快捷键不可用，可能已被其他程序占用。请在「应用设置」中更换快捷键。".to_string())
+    } else if screenshot_shortcut_missing(&app, &new_settings.screenshot_shortcut) {
+        Some("截图快捷键不可用，可能已被其他程序占用。请在「截图」中更换快捷键。".to_string())
     } else { None };
 
     *state.settings.lock() = new_settings.clone();
@@ -154,15 +180,19 @@ fn save_app_settings(
 fn set_shortcut_recording(app: AppHandle, state: State<'_, AppState>, recording: bool) {
     let shortcut = state.current_shortcut.lock().clone();
     if recording {
-        let selection_shortcut = state.settings.lock().selection_shortcut.clone();
-        let _ = app.global_shortcut().unregister(selection_shortcut.as_str());
+        let settings = state.settings.lock().clone();
+        let _ = app.global_shortcut().unregister(settings.selection_shortcut.as_str());
+        unregister_screenshot_shortcut(&app, &settings.screenshot_shortcut);
         if !state.shortcut_recording.swap(true, Ordering::SeqCst) && !shortcut.trim().is_empty() {
             let _ = app.global_shortcut().unregister(shortcut.as_str());
         }
-    } else if state.shortcut_recording.swap(false, Ordering::SeqCst) && !shortcut.trim().is_empty() {
-        let _ = register_shortcut(&app, &shortcut);
+    } else if state.shortcut_recording.swap(false, Ordering::SeqCst) {
+        if !shortcut.trim().is_empty() {
+            let _ = register_shortcut(&app, &shortcut);
+        }
         let settings = state.settings.lock().clone();
         let _ = register_selection_shortcut(&app, &settings);
+        let _ = register_screenshot_shortcut(&app, &settings.screenshot_shortcut);
     }
 }
 
@@ -477,6 +507,21 @@ fn prepare_action_window(app: &AppHandle) {
     });
 }
 
+/// Creates the hidden screenshot overlay once so capture sessions only pay for drawing.
+fn prepare_screenshot_window(app: &AppHandle) {
+    if !cfg!(target_os = "windows") { return; }
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(template) = handle.config().app.windows.iter().find(|window| window.label == screenshot::OVERLAY_LABEL).cloned() else { return; };
+        let mut template = template;
+        template.create = true;
+        match WebviewWindowBuilder::from_config(&handle, &template).and_then(|builder| builder.build()) {
+            Ok(window) => screenshot::configure_overlay(&handle, &window),
+            Err(error) => eprintln!("[screenshot] overlay creation failed: {error}"),
+        }
+    });
+}
+
 fn configure_action_window(app: &AppHandle, window: &WebviewWindow) {
     selection::configure_floating_window(window, false);
     let handle = app.clone();
@@ -671,11 +716,33 @@ fn register_shortcut(app: &AppHandle, shortcut: &str) -> Result<(), String> {
     let handle = app.clone();
     app.global_shortcut()
         .on_shortcut(shortcut, move |_app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed && !handle.state::<AppState>().shortcut_recording.load(Ordering::Relaxed) {
+            if event.state == ShortcutState::Pressed
+                && !handle.state::<AppState>().shortcut_recording.load(Ordering::Relaxed)
+                && !screenshot::is_active(&handle)
+            {
                 toggle_quick_ask_window(&handle, None);
             }
         })
         .map_err(|e| format!("注册全局快捷键「{shortcut}」失败: {e}"))
+}
+
+fn register_screenshot_shortcut(app: &AppHandle, shortcut: &str) -> Result<(), String> {
+    if !cfg!(target_os = "windows") || shortcut.trim().is_empty() { return Ok(()); }
+    app.global_shortcut().on_shortcut(shortcut, |app, _, event| {
+        if event.state == ShortcutState::Pressed && !app.state::<AppState>().shortcut_recording.load(Ordering::Relaxed) {
+            screenshot::trigger(app, 0);
+        }
+    }).map_err(|error| format!("注册截图快捷键「{shortcut}」失败：{error}"))
+}
+
+fn unregister_screenshot_shortcut(app: &AppHandle, shortcut: &str) {
+    if cfg!(target_os = "windows") && !shortcut.trim().is_empty() {
+        let _ = app.global_shortcut().unregister(shortcut);
+    }
+}
+
+fn screenshot_shortcut_missing(app: &AppHandle, shortcut: &str) -> bool {
+    cfg!(target_os = "windows") && !shortcut.trim().is_empty() && !app.global_shortcut().is_registered(shortcut)
 }
 
 fn register_selection_shortcut(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
@@ -709,6 +776,7 @@ fn reregister_shortcut(app: &AppHandle, old: &str, new: &str) -> Result<(), Stri
 
 fn setup_tray(app: &AppHandle, initial_selection_enabled: bool) -> tauri::Result<()> {
     let ask_item = MenuItem::with_id(app, "tray_quick_ask", "打开弹窗助手 (Quick Ask)", true, None::<&str>)?;
+    let screenshot_item = MenuItem::with_id(app, "tray_screenshot", "截图", true, None::<&str>)?;
     let toggle_sel_item = MenuItem::with_id(
         app,
         "tray_toggle_selection",
@@ -722,10 +790,12 @@ fn setup_tray(app: &AppHandle, initial_selection_enabled: bool) -> tauri::Result
 
     *app.state::<AppState>().tray_toggle_item.lock() = Some(toggle_sel_item.clone());
 
-    let menu = Menu::with_items(
-        app,
-        &[&ask_item, &toggle_sel_item, &settings_item, &update_item, &quit_item],
-    )?;
+    let mut items: Vec<&dyn IsMenuItem<tauri::Wry>> = vec![&ask_item];
+    if cfg!(target_os = "windows") {
+        items.push(&screenshot_item);
+    }
+    items.extend([&toggle_sel_item as &dyn IsMenuItem<tauri::Wry>, &settings_item, &update_item, &quit_item]);
+    let menu = Menu::with_items(app, &items)?;
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
@@ -733,6 +803,8 @@ fn setup_tray(app: &AppHandle, initial_selection_enabled: bool) -> tauri::Result
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "tray_quick_ask" => toggle_quick_ask_window(app, None),
+            // Wait for the tray menu to fade out so it is not captured.
+            "tray_screenshot" => screenshot::trigger(app, 250),
             "tray_toggle_selection" => {
                 let state = app.state::<AppState>();
                 let mut s = state.settings.lock().clone();
@@ -798,6 +870,7 @@ pub fn run() {
             tray_toggle_item: Mutex::new(None),
             startup_warning: Mutex::new(None),
         })
+        .manage(screenshot::ScreenshotState::default())
         .setup(move |app| {
             let handle = app.handle().clone();
 
@@ -851,6 +924,7 @@ pub fn run() {
                             }
                             let settings = state.settings.lock().clone();
                             let _ = register_selection_shortcut(&h, &settings);
+                            let _ = register_screenshot_shortcut(&h, &settings.screenshot_shortcut);
                         }
                         if let Some(w) = h.get_webview_window("settings") {
                             let _ = w.hide();
@@ -869,6 +943,14 @@ pub fn run() {
             if let Err(error) = register_selection_shortcut(&handle, &initial_settings) {
                 eprintln!("[划词助手] {error}");
                 *handle.state::<AppState>().startup_warning.lock() = Some(format!("取词快捷键不可用，请更换取词快捷键。{error}"));
+            }
+            if let Err(error) = register_screenshot_shortcut(&handle, &initial_settings.screenshot_shortcut) {
+                eprintln!("[划词助手] {error}");
+                let state = handle.state::<AppState>();
+                let mut warning = state.startup_warning.lock();
+                if warning.is_none() {
+                    *warning = Some(format!("截图快捷键不可用，可能已被其他程序占用，请在「截图」中更换快捷键。{error}"));
+                }
             }
 
             // Initialize cross-platform selection monitor
@@ -906,6 +988,7 @@ pub fn run() {
             }
 
             prepare_action_window(&handle);
+            prepare_screenshot_window(&handle);
 
             Ok(())
         })
@@ -936,6 +1019,18 @@ pub fn run() {
             run_selection_ai,
             run_quick_ask_ai,
             cancel_ai,
+            screenshot::get_screenshot_session,
+            screenshot::get_screenshot_image,
+            screenshot::screenshot_ready,
+            screenshot::cancel_screenshot,
+            screenshot::finish_screenshot,
+            screenshot::get_pin_info,
+            screenshot::get_pin_image,
+            screenshot::pin_ready,
+            screenshot::copy_pin,
+            screenshot::save_pin,
+            screenshot::get_screenshot_default_dir,
+            screenshot::open_screenshot_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while building 划词助手")

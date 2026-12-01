@@ -1,0 +1,515 @@
+use crate::{capture, config::AppSettings, selection, AppState};
+use parking_lot::Mutex;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+use tauri::{
+    image::Image,
+    ipc::{InvokeBody, Request, Response},
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use uuid::Uuid;
+
+pub const OVERLAY_LABEL: &str = "screenshot";
+const PIN_PREFIX: &str = "pin-";
+const READY_TIMEOUT: Duration = Duration::from_secs(6);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub id: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Monitor bounds in image pixels, relative to the captured virtual desktop.
+    pub monitors: Vec<Rect>,
+}
+
+struct Session {
+    info: SessionInfo,
+    origin: (i32, i32),
+    rgba: Vec<u8>,
+    shown: bool,
+    finishing: bool,
+}
+
+struct PinImage {
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    rgba: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinInfo {
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Default)]
+pub struct ScreenshotState {
+    busy: AtomicBool,
+    next_id: AtomicU64,
+    session: Mutex<Option<Session>>,
+    hidden: Mutex<Vec<String>>,
+    pins: Mutex<HashMap<String, PinImage>>,
+}
+
+pub fn is_active(app: &AppHandle) -> bool {
+    app.state::<ScreenshotState>().busy.load(Ordering::SeqCst)
+}
+
+/// Starts a capture session unless one is already running. `delay_ms` lets menus fade out first.
+pub fn trigger(app: &AppHandle, delay_ms: u64) {
+    if !cfg!(target_os = "windows") {
+        return;
+    }
+    if app.state::<ScreenshotState>().busy.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = begin(&handle, delay_ms).await {
+            eprintln!("[screenshot] {error}");
+            end_session(&handle, None);
+        }
+    });
+}
+
+async fn begin(app: &AppHandle, delay_ms: u64) -> Result<(), String> {
+    let hide_windows = app.state::<AppState>().settings.lock().screenshot_hide_windows;
+    selection::set_capture_active(true);
+    let mut hidden = Vec::new();
+    if hide_windows {
+        for (label, window) in app.webview_windows() {
+            if label == OVERLAY_LABEL || label == "toolbar" || label.starts_with(PIN_PREFIX) {
+                continue;
+            }
+            if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) && window.hide().is_ok() {
+                hidden.push(label);
+            }
+        }
+    }
+    // Give the compositor time to remove hidden windows before reading the screen.
+    let wait = if hidden.is_empty() { delay_ms } else { delay_ms.max(180) };
+    *app.state::<ScreenshotState>().hidden.lock() = hidden;
+    if wait > 0 {
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+    }
+    let image = tauri::async_runtime::spawn_blocking(capture::capture_screen)
+        .await
+        .map_err(|error| error.to_string())??;
+    let monitors = app
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|monitor| Rect {
+            x: monitor.position().x - image.x,
+            y: monitor.position().y - image.y,
+            width: monitor.size().width,
+            height: monitor.size().height,
+        })
+        .collect();
+    let state = app.state::<ScreenshotState>();
+    let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+    let info = SessionInfo { id, width: image.width, height: image.height, monitors };
+    let origin = (image.x, image.y);
+    *state.session.lock() = Some(Session { info: info.clone(), origin, rgba: image.rgba, shown: false, finishing: false });
+    let overlay = app.get_webview_window(OVERLAY_LABEL).ok_or("找不到截图窗口")?;
+    place_window(&overlay, origin, info.width, info.height);
+    app.emit_to(OVERLAY_LABEL, "screenshot:start", info).map_err(|error| error.to_string())?;
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(READY_TIMEOUT).await;
+        let stalled = handle
+            .state::<ScreenshotState>()
+            .session
+            .lock()
+            .as_ref()
+            .is_some_and(|session| session.info.id == id && !session.shown);
+        if stalled {
+            eprintln!("[screenshot] overlay did not become ready");
+            end_session(&handle, Some(id));
+        }
+    });
+    Ok(())
+}
+
+/// Applies physical geometry twice: crossing a DPI boundary can make the first move rescale the window.
+fn place_window(window: &WebviewWindow, origin: (i32, i32), width: u32, height: u32) {
+    for _ in 0..2 {
+        let _ = window.set_position(PhysicalPosition::new(origin.0, origin.1));
+        let _ = window.set_size(PhysicalSize::new(width, height));
+    }
+}
+
+/// Ends the session (only if `id` matches when given), hides the overlay and restores hidden windows.
+pub fn end_session(app: &AppHandle, id: Option<u64>) {
+    let state = app.state::<ScreenshotState>();
+    {
+        let mut session = state.session.lock();
+        if let Some(id) = id {
+            if session.as_ref().map(|session| session.info.id) != Some(id) {
+                return;
+            }
+        }
+        *session = None;
+    }
+    if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
+        let _ = overlay.hide();
+        let _ = app.emit_to(OVERLAY_LABEL, "screenshot:end", ());
+    }
+    let hidden = std::mem::take(&mut *state.hidden.lock());
+    for label in hidden {
+        if let Some(window) = app.get_webview_window(&label) {
+            let _ = window.show();
+        }
+    }
+    selection::set_capture_active(false);
+    state.busy.store(false, Ordering::SeqCst);
+}
+
+pub fn configure_overlay(app: &AppHandle, window: &WebviewWindow) {
+    selection::configure_floating_window(window, false);
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            end_session(&handle, None);
+        }
+    });
+}
+
+#[tauri::command]
+pub fn get_screenshot_session(state: State<'_, ScreenshotState>) -> Option<SessionInfo> {
+    state.session.lock().as_ref().filter(|session| !session.shown).map(|session| session.info.clone())
+}
+
+#[tauri::command]
+pub async fn get_screenshot_image(state: State<'_, ScreenshotState>, id: u64) -> Result<Response, String> {
+    let rgba = state
+        .session
+        .lock()
+        .as_ref()
+        .filter(|session| session.info.id == id && !session.rgba.is_empty())
+        .map(|session| session.rgba.clone())
+        .ok_or("截图已结束")?;
+    Ok(Response::new(rgba))
+}
+
+#[tauri::command]
+pub fn screenshot_ready(app: AppHandle, state: State<'_, ScreenshotState>, id: u64) -> Result<(), String> {
+    let (origin, width, height) = {
+        let mut guard = state.session.lock();
+        let session = guard.as_mut().filter(|session| session.info.id == id).ok_or("截图已结束")?;
+        session.shown = true;
+        // The overlay now owns the pixels; keep only what the finish step sends back.
+        session.rgba = Vec::new();
+        (session.origin, session.info.width, session.info.height)
+    };
+    let overlay = app.get_webview_window(OVERLAY_LABEL).ok_or("找不到截图窗口")?;
+    place_window(&overlay, origin, width, height);
+    let _ = overlay.set_always_on_top(true);
+    selection::activate_and_focus_window(&overlay, true);
+    place_window(&overlay, origin, width, height);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_screenshot(app: AppHandle, id: u64) {
+    end_session(&app, Some(id));
+}
+
+fn header<'a>(request: &'a Request<'_>, name: &str) -> Result<&'a str, String> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| format!("缺少截图参数：{name}"))
+}
+
+fn number<T: std::str::FromStr>(request: &Request<'_>, name: &str) -> Result<T, String> {
+    header(request, name)?.parse().map_err(|_| format!("截图参数无效：{name}"))
+}
+
+pub fn validate_rgba(length: usize, width: u32, height: u32) -> Result<(), String> {
+    let expected = (width as usize).checked_mul(height as usize).and_then(|pixels| pixels.checked_mul(4));
+    if width == 0 || height == 0 || expected != Some(length) {
+        return Err("截图数据尺寸不一致".to_string());
+    }
+    Ok(())
+}
+
+/// Receives the composited selection (raw RGBA body) and copies, saves or pins it.
+#[tauri::command]
+pub async fn finish_screenshot(app: AppHandle, request: Request<'_>) -> Result<Option<String>, String> {
+    let id: u64 = number(&request, "x-screenshot-session")?;
+    let action = header(&request, "x-screenshot-action")?.to_string();
+    let width: u32 = number(&request, "x-screenshot-width")?;
+    let height: u32 = number(&request, "x-screenshot-height")?;
+    let left: i32 = number(&request, "x-screenshot-left")?;
+    let top: i32 = number(&request, "x-screenshot-top")?;
+    let InvokeBody::Raw(rgba) = request.body() else {
+        return Err("截图数据格式错误".to_string());
+    };
+    validate_rgba(rgba.len(), width, height)?;
+    let state = app.state::<ScreenshotState>();
+    let origin = {
+        let mut guard = state.session.lock();
+        let session = guard.as_mut().filter(|session| session.info.id == id).ok_or("截图已结束")?;
+        if session.finishing {
+            return Err("正在处理截图".to_string());
+        }
+        session.finishing = true;
+        session.origin
+    };
+    let result = match action.as_str() {
+        "copy" => copy_image(&app, rgba, width, height).map(|_| None),
+        "save" => save_image(&app, rgba, width, height).map(Some),
+        "pin" => Ok(None),
+        _ => Err("未知的截图操作".to_string()),
+    };
+    match result {
+        Ok(path) => {
+            end_session(&app, Some(id));
+            if action == "pin" {
+                open_pin(&app, rgba.clone(), width, height, origin.0 + left, origin.1 + top)?;
+            }
+            Ok(path)
+        }
+        Err(error) => {
+            if let Some(session) = state.session.lock().as_mut().filter(|session| session.info.id == id) {
+                session.finishing = false;
+            }
+            Err(error)
+        }
+    }
+}
+
+fn copy_image(app: &AppHandle, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
+    app.clipboard()
+        .write_image(&Image::new(rgba, width, height))
+        .map_err(|error| format!("复制图片失败：{error}"))
+}
+
+pub fn default_dir() -> PathBuf {
+    dirs::picture_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("划词助手")
+}
+
+pub fn screenshot_dir(settings: &AppSettings) -> Result<PathBuf, String> {
+    let custom = settings.screenshot_save_dir.trim();
+    if custom.is_empty() {
+        return Ok(default_dir());
+    }
+    let path = PathBuf::from(custom);
+    if !path.is_absolute() {
+        return Err("保存位置必须是完整的文件夹路径".to_string());
+    }
+    Ok(path)
+}
+
+pub fn unique_png_path(dir: &Path, stamp: &str) -> PathBuf {
+    let base = format!("划词助手_{stamp}");
+    let mut path = dir.join(format!("{base}.png"));
+    let mut index = 1;
+    while path.exists() {
+        path = dir.join(format!("{base}_{index}.png"));
+        index += 1;
+    }
+    path
+}
+
+pub fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect();
+    let mut output = Vec::new();
+    let mut encoder = png::Encoder::new(&mut output, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().map_err(|error| format!("图片编码失败：{error}"))?;
+    writer.write_image_data(&rgb).map_err(|error| format!("图片编码失败：{error}"))?;
+    writer.finish().map_err(|error| format!("图片编码失败：{error}"))?;
+    Ok(output)
+}
+
+fn save_image(app: &AppHandle, rgba: &[u8], width: u32, height: u32) -> Result<String, String> {
+    let dir = screenshot_dir(&app.state::<AppState>().settings.lock())?;
+    fs::create_dir_all(&dir).map_err(|error| format!("无法创建保存文件夹：{error}"))?;
+    let bytes = encode_png(rgba, width, height)?;
+    let path = unique_png_path(&dir, &capture::local_timestamp());
+    let temp = path.with_extension("png.part");
+    fs::write(&temp, bytes).map_err(|error| {
+        let _ = fs::remove_file(&temp);
+        format!("保存图片失败：{error}")
+    })?;
+    fs::rename(&temp, &path).map_err(|error| {
+        let _ = fs::remove_file(&temp);
+        format!("保存图片失败：{error}")
+    })?;
+    Ok(path.display().to_string())
+}
+
+fn open_pin(app: &AppHandle, rgba: Vec<u8>, width: u32, height: u32, x: i32, y: i32) -> Result<(), String> {
+    let label = format!("{PIN_PREFIX}{}", Uuid::new_v4().simple());
+    let state = app.state::<ScreenshotState>();
+    state.pins.lock().insert(label.clone(), PinImage { width, height, x, y, rgba });
+    let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html#/pin".into()))
+        .title("划词助手 贴图")
+        .decorations(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(true)
+        .visible(false)
+        .focused(false)
+        .build();
+    let window = match built {
+        Ok(window) => window,
+        Err(error) => {
+            state.pins.lock().remove(&label);
+            return Err(format!("无法创建贴图窗口：{error}"));
+        }
+    };
+    selection::configure_floating_window(&window, false);
+    let handle = app.clone();
+    let pin_label = label.clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            handle.state::<ScreenshotState>().pins.lock().remove(&pin_label);
+        }
+    });
+    place_window(&window, (x, y), width, height);
+    Ok(())
+}
+
+fn pin_pixels(state: &ScreenshotState, label: &str) -> Result<(Vec<u8>, u32, u32), String> {
+    state
+        .pins
+        .lock()
+        .get(label)
+        .map(|pin| (pin.rgba.clone(), pin.width, pin.height))
+        .ok_or_else(|| "贴图已关闭".to_string())
+}
+
+#[tauri::command]
+pub fn get_pin_info(window: WebviewWindow, state: State<'_, ScreenshotState>) -> Result<PinInfo, String> {
+    state
+        .pins
+        .lock()
+        .get(window.label())
+        .map(|pin| PinInfo { width: pin.width, height: pin.height })
+        .ok_or_else(|| "贴图已关闭".to_string())
+}
+
+#[tauri::command]
+pub async fn get_pin_image(window: WebviewWindow, state: State<'_, ScreenshotState>) -> Result<Response, String> {
+    Ok(Response::new(pin_pixels(&state, window.label())?.0))
+}
+
+#[tauri::command]
+pub fn pin_ready(window: WebviewWindow, state: State<'_, ScreenshotState>) -> Result<(), String> {
+    let (x, y, width, height) = state
+        .pins
+        .lock()
+        .get(window.label())
+        .map(|pin| (pin.x, pin.y, pin.width, pin.height))
+        .ok_or("贴图已关闭")?;
+    place_window(&window, (x, y), width, height);
+    window.show().map_err(|error| error.to_string())?;
+    let _ = window.set_always_on_top(true);
+    place_window(&window, (x, y), width, height);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn copy_pin(app: AppHandle, window: WebviewWindow, state: State<'_, ScreenshotState>) -> Result<(), String> {
+    let (rgba, width, height) = pin_pixels(&state, window.label())?;
+    copy_image(&app, &rgba, width, height)
+}
+
+#[tauri::command]
+pub async fn save_pin(app: AppHandle, window: WebviewWindow, state: State<'_, ScreenshotState>) -> Result<String, String> {
+    let (rgba, width, height) = pin_pixels(&state, window.label())?;
+    save_image(&app, &rgba, width, height)
+}
+
+#[tauri::command]
+pub fn get_screenshot_default_dir() -> String {
+    default_dir().display().to_string()
+}
+
+#[tauri::command]
+pub fn open_screenshot_folder(app: AppHandle) -> Result<(), String> {
+    let dir = screenshot_dir(&app.state::<AppState>().settings.lock())?;
+    fs::create_dir_all(&dir).map_err(|error| format!("无法创建保存文件夹：{error}"))?;
+    #[cfg(target_os = "windows")]
+    let result = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(&dir).spawn();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(&dir).spawn();
+    result.map(|_| ()).map_err(|error| format!("无法打开文件夹：{error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rgba_payload_must_match_dimensions() {
+        assert!(validate_rgba(16, 2, 2).is_ok());
+        assert!(validate_rgba(15, 2, 2).is_err());
+        assert!(validate_rgba(0, 0, 0).is_err());
+        assert!(validate_rgba(4, u32::MAX, u32::MAX).is_err());
+    }
+
+    #[test]
+    fn png_round_trips_pixels_without_alpha() {
+        let rgba = vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 8, 7, 255];
+        let bytes = encode_png(&rgba, 2, 2).unwrap();
+        let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        let mut reader = decoder.read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!((frame.width, frame.height, frame.color_type), (2, 2, png::ColorType::Rgb));
+        assert_eq!(&pixels[..frame.buffer_size()], &[255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 8, 7]);
+    }
+
+    #[test]
+    fn saved_names_do_not_overwrite_existing_files() {
+        let dir = std::env::temp_dir().join(format!("ha-shot-test-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let first = unique_png_path(&dir, "20261201_090000");
+        assert!(first.ends_with("划词助手_20261201_090000.png"));
+        fs::write(&first, b"x").unwrap();
+        let second = unique_png_path(&dir, "20261201_090000");
+        assert!(second.ends_with("划词助手_20261201_090000_1.png"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn custom_save_folder_must_be_absolute() {
+        let mut settings = AppSettings::default();
+        assert_eq!(screenshot_dir(&settings).unwrap(), default_dir());
+        settings.screenshot_save_dir = "relative\\folder".into();
+        assert!(screenshot_dir(&settings).is_err());
+    }
+}

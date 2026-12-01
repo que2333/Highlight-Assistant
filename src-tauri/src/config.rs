@@ -6,6 +6,7 @@ pub const DEFAULT_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
 pub const DEFAULT_MODEL: &str = "deepseek-v4.1-flash";
 pub const DEFAULT_PROVIDER_ID: &str = "opencode-go";
 pub const DEFAULT_QUICK_ASK_SHORTCUT: &str = "Alt+Space";
+pub const DEFAULT_SCREENSHOT_SHORTCUT: &str = "Alt+Z";
 
 const LEGACY_BLACKLIST_PRESETS: &[&str] = &[
     "explorer.exe", "snipaste.exe", "pixpin.exe", "sharex.exe", "snippingtool.exe",
@@ -43,6 +44,7 @@ fn default_trigger_mode() -> String { "selected".to_string() }
 fn default_selection_shortcut() -> String { "Ctrl+Shift+Space".to_string() }
 fn default_opacity() -> u8 { 100 }
 fn default_search_url() -> String { "https://www.bing.com/search?q={{text}}".to_string() }
+fn default_screenshot_shortcut() -> String { DEFAULT_SCREENSHOT_SHORTCUT.to_string() }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -130,6 +132,12 @@ pub struct AppSettings {
     pub translate_provider_id: String,
     #[serde(default = "default_search_url")]
     pub search_url: String,
+    #[serde(default = "default_screenshot_shortcut")]
+    pub screenshot_shortcut: String,
+    #[serde(default = "default_true")]
+    pub screenshot_hide_windows: bool,
+    #[serde(default)]
+    pub screenshot_save_dir: String,
 }
 
 impl AppSettings {
@@ -205,6 +213,8 @@ impl AppSettings {
         if let Some((width, height)) = self.action_window_size {
             if !width.is_finite() || !height.is_finite() { self.action_window_size = None; }
         }
+        self.screenshot_shortcut = self.screenshot_shortcut.trim().to_string();
+        self.screenshot_save_dir = self.screenshot_save_dir.trim().to_string();
     }
 }
 
@@ -253,6 +263,9 @@ impl Default for AppSettings {
             custom_actions: Vec::new(),
             translate_provider_id: String::new(),
             search_url: default_search_url(),
+            screenshot_shortcut: default_screenshot_shortcut(),
+            screenshot_hide_windows: true,
+            screenshot_save_dir: String::new(),
         }
     }
 }
@@ -343,8 +356,25 @@ mod tests {
         assert!(settings.auto_close && settings.auto_pin && settings.follow_toolbar);
         assert!(!settings.remember_window_size);
         assert_eq!(settings.window_opacity, 100);
+        assert_eq!(settings.screenshot_shortcut, "Alt+Z");
+        assert!(settings.screenshot_hide_windows);
+        assert!(settings.screenshot_save_dir.is_empty());
         let restored: AppSettings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(restored.selection_actions, settings.selection_actions);
+    }
+
+    #[test]
+    fn screenshot_settings_round_trip_and_trim() {
+        let mut settings = legacy_settings();
+        settings.screenshot_shortcut = " Ctrl+Alt+A ".into();
+        settings.screenshot_hide_windows = false;
+        settings.screenshot_save_dir = "  D:\\截图  ".into();
+        settings.normalize_providers();
+        let restored: AppSettings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(restored.screenshot_shortcut, "Ctrl+Alt+A");
+        assert!(!restored.screenshot_hide_windows);
+        assert_eq!(restored.screenshot_save_dir, "D:\\截图");
+        assert_eq!(AppSettings::default().screenshot_shortcut, DEFAULT_SCREENSHOT_SHORTCUT);
     }
 
     #[test]

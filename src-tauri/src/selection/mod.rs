@@ -1,6 +1,6 @@
 use parking_lot::RwLock;
 use serde::Serialize;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 #[cfg(not(target_os = "windows"))]
@@ -51,6 +51,17 @@ pub struct SelectionRuntime {
 }
 
 static RUNTIME: OnceLock<SelectionRuntime> = OnceLock::new();
+static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Suspends the selection toolbar while a screenshot session owns the screen.
+pub fn set_capture_active(active: bool) {
+    CAPTURE_ACTIVE.store(active, Ordering::SeqCst);
+    if active {
+        if let Some(rt) = RUNTIME.get() {
+            hide_toolbar(&rt.app);
+        }
+    }
+}
 
 pub fn init(
     app: AppHandle,
@@ -131,7 +142,7 @@ pub fn ctrl_selection() -> bool {
 }
 
 pub fn capture_selection() {
-    if !RUNTIME.get().map(|rt| *rt.enabled.read()).unwrap_or(false) { return; }
+    if CAPTURE_ACTIVE.load(Ordering::SeqCst) || !RUNTIME.get().map(|rt| *rt.enabled.read()).unwrap_or(false) { return; }
     #[cfg(target_os = "windows")]
     windows::capture_selection();
     #[cfg(target_os = "macos")]
@@ -291,7 +302,7 @@ pub fn handle_text_selected(text: String, x: f64, y: f64, app_id: String) {
         return;
     };
 
-    if !*rt.enabled.read() {
+    if !*rt.enabled.read() || CAPTURE_ACTIVE.load(Ordering::SeqCst) {
         return;
     }
 

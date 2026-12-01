@@ -63,7 +63,26 @@ export interface AppSettings {
   customActions: CustomAction[];
   translateProviderId: string;
   searchUrl: string;
+  screenshotShortcut: string;
+  screenshotHideWindows: boolean;
+  screenshotSaveDir: string;
 }
+
+export interface ScreenRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ScreenshotSession {
+  id: number;
+  width: number;
+  height: number;
+  monitors: ScreenRect[];
+}
+
+export type ScreenshotAction = "copy" | "save" | "pin";
 
 export interface ChatMessage {
   role: "user" | "assistant" | "system";
@@ -163,6 +182,28 @@ export const api = {
     providerId?: string,
   ) => invoke<string>("run_quick_ask_ai", { requestId, messages, reasoningEffort, providerId }),
   cancelAi: (requestId: string) => invoke<void>("cancel_ai", { requestId }),
+  getScreenshotSession: () => invoke<ScreenshotSession | null>("get_screenshot_session"),
+  getScreenshotImage: (id: number) => invoke<ArrayBuffer>("get_screenshot_image", { id }),
+  screenshotReady: (id: number) => invoke<void>("screenshot_ready", { id }),
+  cancelScreenshot: (id: number) => invoke<void>("cancel_screenshot", { id }),
+  finishScreenshot: (id: number, action: ScreenshotAction, rect: ScreenRect, pixels: Uint8Array) =>
+    invoke<string | null>("finish_screenshot", pixels, {
+      headers: {
+        "x-screenshot-session": String(id),
+        "x-screenshot-action": action,
+        "x-screenshot-width": String(rect.width),
+        "x-screenshot-height": String(rect.height),
+        "x-screenshot-left": String(rect.x),
+        "x-screenshot-top": String(rect.y),
+      },
+    }),
+  getPinInfo: () => invoke<{ width: number; height: number }>("get_pin_info"),
+  getPinImage: () => invoke<ArrayBuffer>("get_pin_image"),
+  pinReady: () => invoke<void>("pin_ready"),
+  copyPin: () => invoke<void>("copy_pin"),
+  savePin: () => invoke<string>("save_pin"),
+  getScreenshotDefaultDir: () => invoke<string>("get_screenshot_default_dir"),
+  openScreenshotFolder: () => invoke<void>("open_screenshot_folder"),
   copyText: async (text: string) => {
     try {
       await writeText(text);

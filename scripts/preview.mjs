@@ -16,9 +16,65 @@ let settings = {
   selectionTriggerMode: "selected", selectionShortcut: "Ctrl+Shift+Space", followToolbar: true,
   rememberWindowSize: false, autoClose: true, autoPin: true, quickAskPinned: null, windowOpacity: 100,
   selectionActionOrder: ["explain", "translate", "summarize", "search", "copy", "quote", "polish", "ask"],
-  customActions: [], translateProviderId: "", searchUrl: "https://www.bing.com/search?q={{text}}"
+  customActions: [], translateProviderId: "", searchUrl: "https://www.bing.com/search?q={{text}}",
+  screenshotShortcut: "Alt+Z", screenshotHideWindows: true, screenshotSaveDir: ""
 };
 const cancelled = new Set();
+const backslash = String.fromCharCode(92);
+const defaultShotDir = ["C:", "Users", "演示", "Pictures", "划词助手"].join(backslash);
+const savedShotPath = () => (settings.screenshotSaveDir || defaultShotDir) + backslash + "划词助手_20261201_120000.png";
+let backdrop;
+const loadBackdrop = () => backdrop ??= new Promise((resolve, reject) => {
+  const image = new Image();
+  image.onload = () => resolve(image);
+  image.onerror = reject;
+  image.src = "/docs/qa/baseline/settings.jpg";
+});
+const renderBackdrop = async (width, height) => {
+  const image = await loadBackdrop();
+  const canvas = document.createElement("canvas");
+  canvas.width = width; canvas.height = height;
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#f5f5f5"; context.fillRect(0, 0, width, height);
+  const scale = Math.max(width / image.width, height / image.height);
+  context.drawImage(image, (width - image.width * scale) / 2, (height - image.height * scale) / 2, image.width * scale, image.height * scale);
+  return context.getImageData(0, 0, width, height).data.buffer;
+};
+let shotId = 0;
+let shot = null;
+const ensureShot = () => {
+  if (shot) return shot;
+  const width = Math.round(innerWidth * devicePixelRatio), height = Math.round(innerHeight * devicePixelRatio);
+  shot = { id: ++shotId, width, height, monitors: [{ x: 0, y: 0, width, height }] };
+  return shot;
+};
+let pin = null;
+let pinSize = null;
+const ensurePin = async () => {
+  if (!pin) {
+    const width = Math.round(520 * devicePixelRatio), height = Math.round(320 * devicePixelRatio);
+    pin = { width, height, rgba: await renderBackdrop(width, height) };
+  }
+  pinSize ??= { width: pin.width / devicePixelRatio, height: pin.height / devicePixelRatio };
+  return pin;
+};
+const finishShot = async (pixels, headers) => {
+  const action = headers["x-screenshot-action"];
+  const width = Number(headers["x-screenshot-width"]), height = Number(headers["x-screenshot-height"]);
+  if (!shot || String(shot.id) !== headers["x-screenshot-session"]) throw new Error("截图已结束");
+  if (pixels.length !== width * height * 4) throw new Error("截图数据与选区大小不一致");
+  shot = null;
+  if (action === "pin") { pin = { width, height, rgba: pixels.slice().buffer }; pinSize = null; location.hash = "/pin"; return null; }
+  if (action === "save") return savedShotPath();
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = width; canvas.height = height;
+    canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+  } catch (error) { console.warn("浏览器预览无法写入图片剪贴板", error); }
+  return null;
+};
 const seedText = "A small tool can make a big difference in your daily workflow.";
 let actionContext = new URLSearchParams(location.search).has("prepared") ? null : { action: "translate", text: seedText, targetLang: "zh-CN", reasoningEffort: "none", pinned: true };
 const seed = () => {
@@ -33,7 +89,7 @@ const demoResponse = (requestId, text) => {
     if (index >= text.length) { clearInterval(interval); await emit("ai:done", { requestId, aborted: false }); }
   }, 35);
 };
-const mockCurrentWindow = () => mockWindows(location.hash === "#/action" ? "action-preview" : location.hash.slice(2) || "settings");
+const mockCurrentWindow = () => mockWindows(location.hash === "#/action" ? "action-preview" : location.hash === "#/pin" ? "pin-preview" : location.hash.slice(2) || "settings");
 mockCurrentWindow();
 mockIPC(async (command, payload = {}) => {
   switch (command) {
@@ -41,9 +97,11 @@ mockIPC(async (command, payload = {}) => {
     case "get_settings": return structuredClone(settings);
     case "action_window_ready": return structuredClone(actionContext);
     case "get_startup_warning": return null;
-    case "plugin:app|version": return "0.2.5";
+    case "plugin:app|version": return "0.2.6";
     case "save_app_settings":
       if (payload.newSettings.quickAskShortcut === payload.newSettings.selectionShortcut) throw new Error("取词快捷键不能与快捷问答快捷键相同");
+      if (payload.newSettings.screenshotShortcut && [payload.newSettings.quickAskShortcut, payload.newSettings.selectionShortcut].some((value) => value.trim().toLowerCase() === payload.newSettings.screenshotShortcut.toLowerCase())) throw new Error("截图快捷键不能与快捷问答或取词快捷键相同");
+      if (payload.newSettings.screenshotSaveDir && !/^([a-zA-Z]:|[/]|[\\\\]{2})/.test(payload.newSettings.screenshotSaveDir)) throw new Error("截图保存位置必须是完整的文件夹路径");
       settings = { ...structuredClone(payload.newSettings), quickAskPinned: settings.quickAskPinned };
       await emit("settings:updated", structuredClone(settings)); return structuredClone(settings);
     case "set_quick_ask_pinned": settings.quickAskPinned = payload.pinned; return;
@@ -66,17 +124,37 @@ mockIPC(async (command, payload = {}) => {
       else { location.hash = "/action"; }
       return;
     case "plugin:clipboard-manager|write_text": return navigator.clipboard.writeText(payload.text);
+    case "get_screenshot_session": return location.hash === "#/screenshot" ? structuredClone(ensureShot()) : null;
+    case "get_screenshot_image": if (!shot || shot.id !== payload.id) throw new Error("截图已结束"); return renderBackdrop(shot.width, shot.height);
+    case "screenshot_ready": return;
+    case "cancel_screenshot": if (shot && shot.id === payload.id) shot = null; return;
+    case "get_pin_info": { const value = await ensurePin(); fit(); return { width: value.width, height: value.height }; }
+    case "get_pin_image": return (await ensurePin()).rgba.slice(0);
+    case "pin_ready": case "copy_pin": return;
+    case "save_pin": return savedShotPath();
+    case "get_screenshot_default_dir": return defaultShotDir;
+    case "open_screenshot_folder": return;
+    case "plugin:window|start_dragging": return;
+    case "plugin:window|set_size": if (location.hash === "#/pin") { const size = payload.value.size; pinSize = { width: size.width / devicePixelRatio, height: size.height / devicePixelRatio }; fit(); } return;
+    case "plugin:window|close": if (location.hash === "#/pin") { pin = null; pinSize = null; location.hash = "/screenshot"; } return;
     default: throw new Error("此功能需要桌面版；浏览器预览未调用系统接口或模型服务。");
   }
 }, { shouldMockEvents: true });
+const mockedInvoke = window.__TAURI_INTERNALS__.invoke;
+window.__TAURI_INTERNALS__.invoke = (command, payload, options) => command === "finish_screenshot" ? finishShot(payload, options?.headers ?? {}) : mockedInvoke(command, payload, options);
 const notice = document.createElement("nav");
-notice.style.cssText = "min-height:44px;box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 20px;background:#f0fdf4;color:#166534;border-bottom:1px solid #bbf7d0;font:12px system-ui";
+notice.style.cssText = "position:relative;z-index:1000;min-height:44px;box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 20px;background:#f0fdf4;color:#166534;border-bottom:1px solid #bbf7d0;font:12px system-ui";
 const description = document.createElement("span");
 description.textContent = "界面预览 · AI 为固定演示，设置仅本页暂存；系统功能需桌面版";
 notice.append(description);
 const navigation = document.createElement("span"); navigation.style.cssText = "display:flex;gap:14px;white-space:nowrap";
-for (const [route, label] of [["settings", "设置"], ["action", "结果窗口"], ["quick-ask", "快捷问答"], ["toolbar", "工具栏"]]) {
+for (const [route, label] of [["settings", "设置"], ["action", "结果窗口"], ["quick-ask", "快捷问答"], ["toolbar", "工具栏"], ["screenshot", "截图"], ["pin", "贴图"]]) {
   const link = document.createElement("a"); link.href = "#/" + route; link.textContent = label;
+  if (route === "screenshot") link.addEventListener("click", (event) => {
+    if (location.hash !== "#/screenshot") return;
+    event.preventDefault();
+    if (!shot) emit("screenshot:start", structuredClone(ensureShot()));
+  });
   link.style.cssText = "color:inherit;text-decoration:underline"; navigation.append(link);
 }
 notice.append(navigation); document.body.prepend(notice);
@@ -85,9 +163,13 @@ const fit = () => {
   const target = document.getElementById("root"); target.style.height = "calc(100% - " + notice.getBoundingClientRect().height + "px)";
   const floating = location.hash !== "#/settings" && location.hash !== "";
   const expanded = new URLSearchParams(location.search).get("layout") === "full";
-  target.style.maxWidth = floating && !expanded && location.hash !== "#/toolbar" ? (location.hash === "#/action" ? "440px" : "640px") : "";
-  target.style.maxHeight = floating && !expanded && location.hash !== "#/toolbar" ? (location.hash === "#/action" ? "380px" : "500px") : "";
-  target.style.margin = floating && !expanded ? "24px auto" : "0";
+  const sized = floating && !expanded && location.hash !== "#/toolbar" && location.hash !== "#/screenshot";
+  const pinned = location.hash === "#/pin" && pinSize;
+  target.style.maxWidth = sized ? (pinned ? pinSize.width + "px" : location.hash === "#/action" ? "440px" : "640px") : "";
+  target.style.maxHeight = sized ? (pinned ? pinSize.height + "px" : location.hash === "#/action" ? "380px" : "500px") : "";
+  target.style.margin = floating && !expanded && location.hash !== "#/screenshot" ? "24px auto" : "0";
+  target.style.boxShadow = location.hash === "#/pin" ? "0 4px 16px rgb(0 0 0 / 0.18)" : "";
+  target.style.transform = location.hash === "#/pin" ? "translateZ(0)" : "";
   document.body.style.background = floating ? "var(--surface-subtle)" : "var(--surface)";
 };
 window.addEventListener("hashchange", () => { fit(); setTimeout(seed, 180); });

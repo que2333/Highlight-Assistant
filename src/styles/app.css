@@ -140,6 +140,7 @@ h1, h2, p { margin: 0; }
 .action-divider { margin: 8px 0; display: flex; align-items: center; justify-content: center; gap: 16px; padding: 8px 0; color: var(--text-muted); font-size: 12px; text-align: center; }
 .action-divider::before, .action-divider::after { content: ""; height: 2px; flex: 1; background: var(--border-color); }
 .model-name { font-size: 13px; color: var(--text-secondary); max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.screenshot-folder { width: 280px; max-width: 100%; }
 .settings-status { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 100; max-width: calc(100vw - 40px); padding: 8px 14px; display: flex; align-items: center; gap: 8px; font-size: 12px; background: var(--surface-elevated); border: 1px solid var(--border-color); border-radius: 8px; box-shadow: 0 4px 18px #0002; }
 .settings-status[data-error="true"], .cs-error { color: var(--error-color); }
 .settings-status[data-warning="true"] { color: var(--warning-color); }
@@ -433,3 +434,61 @@ h1, h2, p { margin: 0; }
   color: var(--accent);
   animation: blinkCursor 0.9s infinite;
 }
+
+body.screenshot-body { overflow: hidden; background: #000; }
+.shot-root { position: fixed; inset: 0; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none; color: #1f1f1f; font-family: var(--font-family); }
+.shot-root[data-empty="true"] { visibility: hidden; }
+.shot-bg { position: absolute; left: 0; top: 0; display: block; }
+.shot-dim { position: absolute; inset: 0; pointer-events: none; }
+.shot-selection { position: absolute; pointer-events: none; }
+.shot-work { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.shot-work[hidden] { display: none; }
+.shot-frame { position: absolute; inset: -1px; border: 1px solid #fff; pointer-events: none; }
+.shot-frame::after { content: ""; position: absolute; inset: -1px; border: 1px dashed #262626; }
+.shot-handle { position: absolute; width: 10px; height: 10px; border: 1.5px solid #262626; border-radius: 50%; background: #fff; transform: translate(-50%, -50%); pointer-events: auto; }
+.shot-handle::before { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
+.shot-size { position: absolute; left: 0; bottom: calc(100% + 6px); padding: 2px 6px; border-radius: 4px; background: rgb(0 0 0 / 0.72); color: #fff; font-size: 12px; line-height: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; }
+.shot-size[data-inside="true"] { top: 6px; bottom: auto; left: 6px; }
+.shot-toolbar { position: absolute; z-index: 10; display: flex; align-items: center; height: 44px; padding: 0 4px; background: #fff; border: 1px solid rgb(0 0 0 / 0.08); border-radius: 8px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); white-space: nowrap; }
+.shot-tool { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 36px; height: 36px; margin: 0 4px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #1f1f1f; }
+.shot-tool:hover:not(:disabled) { background: rgb(0 0 0 / 0.05); }
+.shot-tool[aria-pressed="true"] { background: rgb(0 0 0 / 0.08); }
+.shot-tool:disabled { opacity: 1; color: #bfbfbf; cursor: default; }
+.shot-divider { flex-shrink: 0; width: 1px; height: 20px; margin: 0 6px; background: rgb(0 0 0 / 0.12); }
+.shot-popover { position: absolute; z-index: 11; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; background: #fff; border: 1px solid rgb(0 0 0 / 0.08); border-radius: 8px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); font-size: 14px; line-height: 20px; white-space: nowrap; }
+.shot-popover-title { color: #1f1f1f; font-weight: 600; }
+.shot-key { display: inline-flex; align-items: center; gap: 8px; color: #1f1f1f; }
+.shot-key kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 7px; border: 1px solid rgb(0 0 0 / 0.15); border-radius: 6px; background: #fff; color: #1f1f1f; font: 12px/1 var(--font-family); }
+.shot-sep { flex-shrink: 0; width: 1px; height: 16px; background: rgb(0 0 0 / 0.12); }
+.shot-option-group { display: flex; align-items: center; gap: 4px; }
+.shot-dot-button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; }
+.shot-dot-button:hover { background: rgb(0 0 0 / 0.05); }
+.shot-dot { display: block; border-radius: 50%; background: #bfbfbf; }
+.shot-dot-button[aria-checked="true"] .shot-dot { background: #1f1f1f; }
+.shot-swatch { width: 18px; height: 18px; margin: 0 1px; padding: 0; border: 1px solid rgb(0 0 0 / 0.15); border-radius: 4px; }
+.shot-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px #1f1f1f; }
+.shot-segment { display: inline-flex; padding: 2px; border-radius: 6px; background: rgb(0 0 0 / 0.05); }
+.shot-segment button { height: 24px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: #595959; font-size: 12px; }
+.shot-segment button[aria-checked="true"] { background: #fff; color: #1f1f1f; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.shot-option-hint { color: #8c8c8c; font-size: 12px; }
+.shot-tip { position: absolute; z-index: 12; padding: 4px 8px; border-radius: 6px; background: #191919; color: #fff; font-size: 12px; line-height: 18px; white-space: nowrap; transform: translateX(-50%); pointer-events: none; }
+.shot-magnifier { position: absolute; z-index: 13; width: 128px; padding: 4px; border-radius: 6px; background: rgb(25 25 25 / 0.92); color: #fff; font-size: 11px; line-height: 16px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); pointer-events: none; }
+.shot-magnifier canvas { display: block; width: 120px; height: 90px; border-radius: 3px; }
+.shot-magnifier-info { display: flex; flex-direction: column; padding: 4px 2px 0; font-variant-numeric: tabular-nums; }
+.shot-magnifier-info span { display: flex; align-items: center; gap: 4px; }
+.shot-magnifier-swatch { display: inline-block; width: 10px; height: 10px; border: 1px solid rgb(255 255 255 / 0.6); border-radius: 2px; }
+.shot-magnifier-hint { color: rgb(255 255 255 / 0.65); }
+.shot-toast { position: absolute; z-index: 14; max-width: 480px; padding: 8px 14px; border-radius: 8px; background: #fff; color: #1f1f1f; font-size: 13px; line-height: 20px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.15); transform: translateX(-50%); pointer-events: none; }
+.shot-toast[data-error="true"] { color: var(--error-color); }
+.shot-text-input { position: absolute; z-index: 9; min-width: 24px; min-height: 1.3em; margin: 0; padding: 0; border: 0; outline: 1px dashed rgb(0 0 0 / 0.45); outline-offset: 2px; background: transparent; resize: none; overflow: hidden; white-space: pre; field-sizing: content; caret-color: currentColor; }
+
+body.pin-body { overflow: hidden; background: #fff; }
+.pin-root { position: fixed; inset: 0; overflow: hidden; background: #fff; cursor: move; user-select: none; -webkit-user-select: none; }
+.pin-canvas { display: block; width: 100%; height: 100%; }
+.pin-actions { position: absolute; right: 4px; bottom: 4px; display: flex; gap: 2px; padding: 2px; border: 1px solid rgb(0 0 0 / 0.08); border-radius: 6px; background: #fff; box-shadow: 0 2px 6px rgb(0 0 0 / 0.15); opacity: 0; transition: opacity 120ms; }
+.pin-root:hover .pin-actions, .pin-actions:focus-within { opacity: 1; }
+.pin-action { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: #1f1f1f; }
+.pin-action:hover { background: rgb(0 0 0 / 0.06); }
+.pin-zoom { position: absolute; left: 50%; top: 50%; padding: 3px 8px; border-radius: 6px; background: rgb(25 25 25 / 0.8); color: #fff; font-size: 12px; line-height: 18px; transform: translate(-50%, -50%); pointer-events: none; }
+.pin-toast { position: absolute; left: 50%; top: 6px; max-width: calc(100% - 12px); overflow: hidden; padding: 3px 8px; border-radius: 6px; background: rgb(25 25 25 / 0.85); color: #fff; font-size: 12px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; transform: translateX(-50%); }
+.pin-toast[data-error="true"] { background: var(--error-color); }

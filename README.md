@@ -24,7 +24,11 @@
    - 默认快捷键 `Option+Space`（macOS）/ `Alt+Space`（Windows），可在设置中自定义录制，支持多轮追问与 Markdown 渲染。快捷问答记住上次手动选择的置顶状态，关闭再打开或重启应用后保留。
    - 顶部可搜索并选择已配置模型；底部提供新对话、清空输入、思考强度、发送和停止。对话只在当前进程中保留。
    - 应用、托盘、悬浮工具栏品牌位与快捷问答左上角使用用户提供并去除外围背景的图标；问 AI 和中央欢迎状态使用独立的单色线性图标。配色按 Cherry 语义区分主题色、绿色开关/成功、红色错误/删除及蓝色链接，标题无灰色底块。
-5. **GitHub Releases 发布入口**
+5. **截图与贴图（Windows）**
+   - 快捷键 `Alt+Z`（可在设置中修改）或托盘菜单开始截图，截图流程参考小旺 AI 截图：框选后在选区旁显示工具栏，工具参数在下方就近展开。
+   - 标注支持矩形、圆形、箭头、画笔、马赛克/模糊、文字、高亮、序号和取色，可撤销；完成后复制、保存为 PNG 或固定为可多开的贴图。
+   - OCR、截图翻译/解释、长截图、带壳截图和录屏尚未提供，范围见 [FEATURE_SUPPORT.md](FEATURE_SUPPORT.md)。
+6. **GitHub Releases 发布入口**
    - 设置页或托盘菜单的「查看发布版本」打开 GitHub Releases，当前 UI 不提供应用内自动下载安装更新。
 
 本项目基于 [LiteAsk](https://github.com/DancingLi/LiteAsk) 开发，划词设置与窗口交互参考 [Cherry Studio](https://github.com/CherryHQ/cherry-studio) 源码，并按本项目的设置模型重新实现。
@@ -45,7 +49,7 @@ npm run tauri:build    # 打包正式版
 
 ### 在 GitHub 生成 Windows exe
 
-在 Actions 中手动运行 `Build Windows exe` 工作流。完成后，`Highlight-Assistant-Windows-release` 产物包含 Release 模式的独立 `划词助手.exe` 和 NSIS `划词助手_0.2.5_x64-setup.exe` 安装包；安装后的主程序也命名为 `划词助手.exe`。该流程只生成可下载的构建产物，不创建 GitHub Release；使用单独的构建配置关闭更新签名产物生成，不要求配置更新签名密钥，也不修改应用的常规配置。
+在 Actions 中手动运行 `Build Windows exe` 工作流。完成后，`Highlight-Assistant-Windows-release` 产物包含 Release 模式的独立 `划词助手.exe` 和 NSIS `划词助手_0.2.6_x64-setup.exe` 安装包；安装后的主程序也命名为 `划词助手.exe`。该流程只生成可下载的构建产物，不创建 GitHub Release；使用单独的构建配置关闭更新签名产物生成，不要求配置更新签名密钥，也不修改应用的常规配置。
 
 Windows 安装版和独立程序共用 `%APPDATA%\LiteAsk\settings.json` 中的本机配置，沿用旧目录以保留已有设置；覆盖安装不会清空供应商和快捷键，配置文件不会随安装包分发。没有配置时，首次启动还会尝试读取本机 OpenCode Go 已有凭据。
 
