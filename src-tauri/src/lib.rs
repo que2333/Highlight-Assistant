@@ -1,8 +1,10 @@
 mod ai;
+mod action_windows;
 mod config;
 mod selection;
 
 use ai::{AiManager, ChatMessage};
+use action_windows::{ActionOpenPayload, ActionWindows};
 use config::{load_settings, read_opencode_go_api_key, save_settings, AppSettings};
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -10,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State, WindowEvent,
+    AppHandle, Emitter, Manager, State, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -19,11 +21,10 @@ use uuid::Uuid;
 pub struct AppState {
     pub settings: Mutex<AppSettings>,
     pub ai: AiManager,
-    pub action_pinned: AtomicBool,
+    pub action_windows: Mutex<ActionWindows>,
     pub quick_ask_pinned: AtomicBool,
     pub current_shortcut: Mutex<String>,
     pub shortcut_recording: AtomicBool,
-    pub action_session_id: Mutex<String>,
     pub quick_ask_session_id: Mutex<String>,
     pub tray_toggle_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pub startup_warning: Mutex<Option<String>>,
@@ -41,15 +42,6 @@ fn sync_tray_selection_label(state: &AppState, enabled: bool) {
     if let Some(item) = state.tray_toggle_item.lock().as_ref() {
         let _ = item.set_text(tray_selection_label(enabled));
     }
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ActionOpenPayload {
-    action: String,
-    text: String,
-    target_lang: String,
-    reasoning_effort: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -85,11 +77,13 @@ fn save_app_settings(
     state: State<'_, AppState>,
     mut new_settings: AppSettings,
 ) -> Result<AppSettings, String> {
+    let old_settings = state.settings.lock().clone();
+    new_settings.quick_ask_pinned = old_settings.quick_ask_pinned;
+    new_settings.blacklist_presets_removed = old_settings.blacklist_presets_removed;
     new_settings.normalize_providers();
     if new_settings.selection_shortcut == new_settings.quick_ask_shortcut {
         return Err("取词快捷键不能与快捷问答快捷键相同".to_string());
     }
-    let old_settings = state.settings.lock().clone();
     let old_shortcut = state.current_shortcut.lock().clone();
     let was_paused = state.shortcut_recording.load(Ordering::SeqCst);
     new_settings.action_window_size = old_settings.action_window_size;
@@ -133,10 +127,15 @@ fn save_app_settings(
     selection::update_trigger_mode(&new_settings.selection_trigger_mode);
     sync_tray_selection_label(&state, new_settings.selection_enabled);
     if new_settings.auto_pin != old_settings.auto_pin {
-        state.action_pinned.store(new_settings.auto_pin, Ordering::SeqCst);
-        state.quick_ask_pinned.store(new_settings.auto_pin, Ordering::SeqCst);
-        for label in ["action", "quick-ask"] {
-            if let Some(window) = app.get_webview_window(label) { let _ = window.set_always_on_top(new_settings.auto_pin); }
+        let labels = state.action_windows.lock().labels();
+        for label in labels {
+            let _ = state.action_windows.lock().set_pinned(&label, new_settings.auto_pin);
+            if let Some(window) = app.get_webview_window(&label) { let _ = window.set_always_on_top(new_settings.auto_pin); }
+        }
+        let pinned = new_settings.quick_ask_is_pinned();
+        state.quick_ask_pinned.store(pinned, Ordering::SeqCst);
+        if let Some(window) = app.get_webview_window("quick-ask") {
+            let _ = window.set_always_on_top(pinned);
         }
     }
     state.shortcut_recording.store(false, Ordering::SeqCst);
@@ -282,19 +281,40 @@ fn reset_accessibility_permission(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_action_pinned(app: AppHandle, state: State<'_, AppState>, pinned: bool) {
-    state.action_pinned.store(pinned, Ordering::SeqCst);
-    if let Some(win) = app.get_webview_window("action") {
-        let _ = win.set_always_on_top(pinned);
+fn set_action_pinned(window: WebviewWindow, state: State<'_, AppState>, pinned: bool) -> Result<(), String> {
+    let previous = state.action_windows.lock().set_pinned(window.label(), pinned)?;
+    if let Err(error) = window.set_always_on_top(pinned) {
+        let _ = state.action_windows.lock().set_pinned(window.label(), previous);
+        return Err(error.to_string());
     }
+    Ok(())
 }
 
 #[tauri::command]
-fn set_quick_ask_pinned(app: AppHandle, state: State<'_, AppState>, pinned: bool) {
-    state.quick_ask_pinned.store(pinned, Ordering::SeqCst);
-    if let Some(win) = app.get_webview_window("quick-ask") {
-        let _ = win.set_always_on_top(pinned);
+fn set_quick_ask_pinned(app: AppHandle, state: State<'_, AppState>, pinned: bool) -> Result<(), String> {
+    let window = app.get_webview_window("quick-ask").ok_or("找不到快捷问答窗口")?;
+    let previous = state.quick_ask_pinned.swap(pinned, Ordering::SeqCst);
+    if let Err(error) = window.set_always_on_top(pinned) {
+        state.quick_ask_pinned.store(previous, Ordering::SeqCst);
+        return Err(error.to_string());
     }
+    let saved = {
+        let mut settings = state.settings.lock();
+        let mut next = settings.clone();
+        next.quick_ask_pinned = Some(pinned);
+        save_settings(&next).map(|_| *settings = next)
+    };
+    if let Err(error) = saved {
+        state.quick_ask_pinned.store(previous, Ordering::SeqCst);
+        let _ = window.set_always_on_top(previous);
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_action_context(window: WebviewWindow, state: State<'_, AppState>) -> Result<ActionOpenPayload, String> {
+    state.action_windows.lock().context(window.label())
 }
 
 #[tauri::command]
@@ -304,7 +324,8 @@ fn hide_window(app: AppHandle, label: String) {
         return;
     }
     if let Some(win) = app.get_webview_window(&label) {
-        let _ = win.hide();
+        if label.starts_with("action-") { let _ = win.close(); }
+        else { let _ = win.hide(); }
     }
 }
 
@@ -352,9 +373,8 @@ fn toggle_quick_ask_cmd(app: AppHandle) {
 
 /// Called from the floating selection toolbar when user clicks 翻译 / 解释 / 问 AI
 #[tauri::command]
-fn trigger_selection_action(
+async fn trigger_selection_action(
     app: AppHandle,
-    state: State<'_, AppState>,
     action: String,
     text: String,
 ) -> Result<(), String> {
@@ -365,7 +385,7 @@ fn trigger_selection_action(
         return Ok(());
     }
 
-    let settings = state.settings.lock().clone();
+    let settings = app.state::<AppState>().settings.lock().clone();
     if action == "search" {
         let encoded: String = text.as_bytes().iter().map(|byte| if byte.is_ascii_alphanumeric() || b"-_.~".contains(byte) { (*byte as char).to_string() } else { format!("%{byte:02X}") }).collect();
         return open_external_url(&settings.search_url.replace("{{text}}", &encoded));
@@ -377,39 +397,78 @@ fn trigger_selection_action(
         settings.explain_reasoning_effort.clone()
     };
 
-    if let Some(action_win) = app.get_webview_window("action") {
-        if !settings.remember_window_size {
-            let _ = action_win.set_size(tauri::LogicalSize::new(selection::ACTION_WIDTH, selection::ACTION_HEIGHT));
-        } else if let Some((width, height)) = settings.action_window_size {
-            let _ = action_win.set_size(tauri::LogicalSize::new(width.clamp(340.0, 1600.0), height.clamp(240.0, 1400.0)));
+    let label = format!("action-{}", Uuid::new_v4());
+    let mut template = app.config().app.windows.iter().find(|window| window.label == "action")
+        .cloned().ok_or("找不到结果窗口配置")?;
+    template.label = label.clone();
+    template.create = true;
+    template.visible = false;
+    template.always_on_top = settings.auto_pin;
+    let (width, height) = if settings.remember_window_size {
+        settings.action_window_size.unwrap_or((selection::ACTION_WIDTH, selection::ACTION_HEIGHT))
+    } else {
+        (selection::ACTION_WIDTH, selection::ACTION_HEIGHT)
+    };
+    template.width = width.clamp(340.0, 1600.0);
+    template.height = height.clamp(240.0, 1400.0);
+    app.state::<AppState>().action_windows.lock().insert(label.clone(), ActionOpenPayload {
+        action, text, target_lang, reasoning_effort, pinned: settings.auto_pin,
+    });
+    let created = WebviewWindowBuilder::from_config(&app, &template).and_then(|builder| builder.build());
+    let action_win = match created {
+        Ok(window) => window,
+        Err(error) => {
+            app.state::<AppState>().action_windows.lock().remove(&label);
+            return Err(format!("无法创建结果窗口：{error}"));
         }
-        if settings.follow_toolbar { selection::position_action_window_near_last_selection(&action_win); }
-        else { let _ = action_win.center(); }
-        state.action_pinned.store(settings.auto_pin, Ordering::SeqCst);
-        selection::activate_and_focus_window(&action_win, true);
-        let _ = action_win.set_always_on_top(settings.auto_pin);
-    }
-
-    // ActionWindow receives `action:open`, initializes UI with its own request_id,
-    // and then invokes `run_selection_ai` — avoiding any cross-window event race.
-    let _ = app.emit_to(
-        "action",
-        "action:open",
-        ActionOpenPayload {
-            action,
-            text,
-            target_lang,
-            reasoning_effort,
-        },
-    );
-
+    };
+    configure_action_window(&app, &action_win);
+    if settings.follow_toolbar { selection::position_action_window_near_last_selection(&action_win); }
+    else { let _ = action_win.center(); }
+    selection::activate_and_focus_window(&action_win, true);
+    let _ = action_win.set_always_on_top(settings.auto_pin);
     Ok(())
+}
+
+fn configure_action_window(app: &AppHandle, window: &WebviewWindow) {
+    selection::configure_floating_window(window, false);
+    let handle = app.clone();
+    let label = window.label().to_string();
+    window.on_window_event(move |event| {
+        let state = handle.state::<AppState>();
+        match event {
+            WindowEvent::Focused(false) => {
+                let auto_close = state.settings.lock().auto_close;
+                let pinned = state.action_windows.lock().context(&label).map(|context| context.pinned).unwrap_or(true);
+                if auto_close && !pinned {
+                    if let Some(window) = handle.get_webview_window(&label) { let _ = window.close(); }
+                }
+            }
+            WindowEvent::Resized(size) => {
+                if let Some(window) = handle.get_webview_window(&label) {
+                    let scale = window.scale_factor().unwrap_or(1.0);
+                    let mut settings = state.settings.lock();
+                    if settings.remember_window_size {
+                        let mut next = settings.clone();
+                        next.action_window_size = Some((size.width as f64 / scale, size.height as f64 / scale));
+                        if save_settings(&next).is_ok() { *settings = next; }
+                    }
+                }
+            }
+            WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+                let request_id = state.action_windows.lock().remove(&label);
+                if let Some(request_id) = request_id { state.ai.cancel(&request_id); }
+            }
+            _ => {}
+        }
+    });
 }
 
 /// Run or re-run translate/explain or send follow-up question in the Action window
 #[tauri::command]
 fn run_selection_ai(
     app: AppHandle,
+    window: WebviewWindow,
     state: State<'_, AppState>,
     request_id: String,
     action: String,
@@ -442,17 +501,13 @@ fn run_selection_ai(
         settings.base_url = provider.base_url.clone(); settings.api_key = provider.api_key.clone(); settings.model = provider.model.clone();
     }
 
-    let session_id = {
-        let mut guard = state.action_session_id.lock();
-        if follow_ups.is_empty() || guard.is_empty() {
-            *guard = format!("ses_liteask_act_{}", Uuid::new_v4());
-        }
-        guard.clone()
-    };
+    let mut action_windows = state.action_windows.lock();
+    let (session_id, previous_request) = action_windows.start_request(window.label(), req_id.clone(), follow_ups.is_empty())?;
+    if let Some(previous_request) = previous_request { state.ai.cancel(&previous_request); }
 
     state.ai.start_stream(
         app,
-        "action".to_string(),
+        window.label().to_string(),
         req_id.clone(),
         session_id,
         settings,
@@ -545,9 +600,10 @@ fn toggle_quick_ask_window(app: &AppHandle, seed_text: Option<String>) {
     }
     let state = app.state::<AppState>();
     let settings = state.settings.lock().clone();
-    state.quick_ask_pinned.store(settings.auto_pin, Ordering::SeqCst);
+    let pinned = settings.quick_ask_is_pinned();
+    state.quick_ask_pinned.store(pinned, Ordering::SeqCst);
     selection::activate_and_focus_window(&win, true);
-    let _ = win.set_always_on_top(settings.auto_pin);
+    let _ = win.set_always_on_top(pinned);
 
     if let Some(text) = seed_text {
         let _ = app.emit_to("quick-ask", "quick-ask:seed", QuickAskSeedPayload { text });
@@ -682,11 +738,10 @@ pub fn run() {
         .manage(AppState {
             settings: Mutex::new(initial_settings.clone()),
             ai: AiManager::new(),
-            action_pinned: AtomicBool::new(false),
-            quick_ask_pinned: AtomicBool::new(false),
+            action_windows: Mutex::new(ActionWindows::default()),
+            quick_ask_pinned: AtomicBool::new(initial_settings.quick_ask_is_pinned()),
             current_shortcut: Mutex::new(initial_shortcut.clone()),
             shortcut_recording: AtomicBool::new(false),
-            action_session_id: Mutex::new(format!("ses_liteask_act_{}", Uuid::new_v4())),
             quick_ask_session_id: Mutex::new(format!("ses_liteask_ask_{}", Uuid::new_v4())),
             tray_toggle_item: Mutex::new(None),
             startup_warning: Mutex::new(None),
@@ -708,37 +763,6 @@ pub fn run() {
                     if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
                         if let Some(window) = toolbar_app.get_webview_window("toolbar") { selection::refresh_toolbar_bounds(&window); }
                     }
-                });
-            }
-            if let Some(action) = app.get_webview_window("action") {
-                selection::configure_floating_window(&action, false);
-                let h = handle.clone();
-                action.on_window_event(move |event| match event {
-                    WindowEvent::Focused(false) => {
-                        let state = h.state::<AppState>();
-                        if state.settings.lock().auto_close && !state.action_pinned.load(Ordering::Relaxed) {
-                            if let Some(w) = h.get_webview_window("action") {
-                                let _ = w.hide();
-                            }
-                        }
-                    }
-                    WindowEvent::Resized(size) => {
-                        let mut settings = h.state::<AppState>().settings.lock().clone();
-                        if settings.remember_window_size {
-                            if let Some(window) = h.get_webview_window("action") {
-                                let scale = window.scale_factor().unwrap_or(1.0);
-                                settings.action_window_size = Some((size.width as f64 / scale, size.height as f64 / scale));
-                                if save_settings(&settings).is_ok() { *h.state::<AppState>().settings.lock() = settings; }
-                            }
-                        }
-                    }
-                    WindowEvent::CloseRequested { api, .. } => {
-                        api.prevent_close();
-                        if let Some(w) = h.get_webview_window("action") {
-                            let _ = w.hide();
-                        }
-                    }
-                    _ => {}
                 });
             }
             if let Some(quick_ask) = app.get_webview_window("quick-ask") {
@@ -834,6 +858,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_platform,
             get_settings,
+            get_action_context,
             get_startup_warning,
             save_app_settings,
             set_shortcut_recording,

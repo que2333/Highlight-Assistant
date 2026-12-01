@@ -25,7 +25,7 @@ export function SettingsWindow() {
   const revision = useRef(0);
   const pending = useRef(0);
   const [platform, setPlatform] = useState("windows");
-  const [version, setVersion] = useState("0.2.3");
+  const [version, setVersion] = useState("0.2.4");
   const [status, setStatus] = useState<{ text: string; error?: boolean; warning?: boolean } | null>(null);
   const [loadingError, setLoadingError] = useState("");
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -66,7 +66,7 @@ export function SettingsWindow() {
   }, []);
 
   useEffect(() => {
-    void Promise.all([api.getPlatform(), api.getSettings(), getVersion().catch(() => "0.2.3"), api.getStartupWarning().catch(() => null)]).then(([os, saved, appVersion, warning]) => {
+    void Promise.all([api.getPlatform(), api.getSettings(), getVersion().catch(() => "0.2.4"), api.getStartupWarning().catch(() => null)]).then(([os, saved, appVersion, warning]) => {
       setPlatform(os); document.body.dataset.platform = os; apply(saved); setVersion(appVersion);
       if (warning) setStatus({ text: warning, warning: true });
       if (os === "macos") void api.checkAccessibility(false).then(setTrusted);
@@ -135,8 +135,8 @@ export function SettingsWindow() {
     <SettingGroup title="功能窗口">
       <SettingRow title="跟随工具栏" description="功能窗口显示在划词位置附近，关闭后显示在屏幕中央。"><Switch label="跟随工具栏" checked={settings.followToolbar} onChange={(value) => void commit({ followToolbar: value })} /></SettingRow>
       <SettingRow title="记住窗口大小" description="保留上次调整的功能窗口大小；关闭后每次打开恢复默认大小。"><Switch label="记住窗口大小" checked={settings.rememberWindowSize} onChange={(value) => void commit({ rememberWindowSize: value })} /></SettingRow>
-      <SettingRow title="自动关闭" description="窗口失去焦点后自动隐藏；已置顶的窗口不受影响。"><Switch label="自动关闭" checked={settings.autoClose} onChange={(value) => void commit({ autoClose: value })} /></SettingRow>
-      <SettingRow title="自动置顶" description="新打开的功能窗口自动置顶。"><Switch label="自动置顶" checked={settings.autoPin} onChange={(value) => void commit({ autoPin: value })} /></SettingRow>
+      <SettingRow title="自动关闭" description="窗口失去焦点后自动关闭；已置顶的窗口不受影响。"><Switch label="自动关闭" checked={settings.autoClose} onChange={(value) => void commit({ autoClose: value })} /></SettingRow>
+      <SettingRow title="自动置顶" description="新打开的划词结果窗口自动置顶；快捷问答记住上次手动选择的状态。"><Switch label="自动置顶" checked={settings.autoPin} onChange={(value) => void commit({ autoPin: value })} /></SettingRow>
       <SettingRow title="透明度"><OpacityControl value={settings.windowOpacity} onCommit={(value) => void commit({ windowOpacity: value })} /></SettingRow>
     </SettingGroup>
     <SettingGroup title="功能" action={<div className="cs-input-row"><button className="cs-icon-button" aria-label="重置功能" title="重置功能" onClick={() => setDialog("reset")}><RotateCcw size={16} /></button><button className="cs-icon-button" aria-label="添加功能" title={settings.customActions.length >= 10 ? "最多添加 10 个自定义功能" : "添加功能"} disabled={settings.customActions.length >= 10} onClick={() => { setEditingAction(null); setDialog("action"); }}><Plus size={18} /></button></div>}>

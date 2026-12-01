@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ArrowRight, Check, ChevronDown, CircleX, Copy, Globe2, Loader2, RotateCw, Settings2, Sparkles, Square } from "lucide-react";
 import { api, createRequestId, type ActionOpenPayload, type AiChunkPayload, type AiDonePayload, type AiErrorPayload, type AppSettings, type ReasoningEffort } from "../lib/tauri";
 import { getActions, normalizeSettings } from "../lib/selection";
@@ -9,6 +10,7 @@ import { WindowHeader } from "../components/WindowHeader";
 interface Turn { id: string; role: "user" | "assistant"; content: string; reasoning?: string }
 
 export function ActionWindow() {
+  const [windowLabel] = useState(() => getCurrentWindow().label);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const settingsRef = useRef<AppSettings | null>(null);
   const [action, setAction] = useState("translate");
@@ -42,18 +44,20 @@ export function ActionWindow() {
     catch (reason) { if (request.current === requestId) { setError(String(reason)); setStreaming(false); } }
   }, []);
   useEffect(() => {
+    let active = true;
     const apply = (value: AppSettings) => {
-      const next = normalizeSettings(value); settingsRef.current = next; setSettings(next);
-      setPinned(next.autoPin); setOpacity(next.windowOpacity);
+      const next = normalizeSettings(value);
+      if (!settingsRef.current || settingsRef.current.autoPin !== next.autoPin) setPinned(next.autoPin);
+      settingsRef.current = next; setSettings(next); setOpacity(next.windowOpacity);
     };
-    void api.getSettings().then(apply).catch((reason) => setError(String(reason)));
+    const open = (payload: ActionOpenPayload) => {
+      const config = settingsRef.current;
+      setPinned(payload.pinned ?? config?.autoPin ?? true); setOpacity(config?.windowOpacity ?? 100); setSession(createRequestId()); setShowOriginal(false);
+      void startRun(payload.action, payload.text, payload.targetLang, payload.reasoningEffort);
+    };
     const listeners = [
       listen<AppSettings>("settings:updated", (event) => apply(event.payload)),
-      listen<ActionOpenPayload>("action:open", (event) => {
-        const config = settingsRef.current;
-        setPinned(config?.autoPin ?? true); setOpacity(config?.windowOpacity ?? 100); setSession(createRequestId()); setShowOriginal(false);
-        void startRun(event.payload.action, event.payload.text, event.payload.targetLang, event.payload.reasoningEffort);
-      }),
+      listen<ActionOpenPayload>("action:open", (event) => open(event.payload)),
       listen<AiChunkPayload>("ai:chunk", ({ payload }) => {
         if (payload.requestId !== request.current) return;
         setTurns((current) => current.map((turn) => turn.id === payload.requestId ? { ...turn, content: turn.content + payload.delta, reasoning: (turn.reasoning ?? "") + payload.reasoningDelta } : turn));
@@ -61,13 +65,20 @@ export function ActionWindow() {
       listen<AiDonePayload>("ai:done", ({ payload }) => { if (payload.requestId === request.current) setStreaming(false); }),
       listen<AiErrorPayload>("ai:error", ({ payload }) => { if (payload.requestId === request.current) { setStreaming(false); setError(payload.error); } }),
     ];
-    return () => { listeners.forEach((listener) => void listener.then((unlisten) => unlisten())); if (footerTimer.current) clearTimeout(footerTimer.current); };
+    void Promise.all(listeners).then(async () => {
+      const value = await api.getSettings();
+      if (!active) return;
+      apply(value);
+      const context = await api.getActionContext();
+      if (active) open(context);
+    }).catch((reason) => { if (active) setError(String(reason)); });
+    return () => { active = false; listeners.forEach((listener) => void listener.then((unlisten) => unlisten())); if (footerTimer.current) clearTimeout(footerTimer.current); };
   }, [startRun]);
   useEffect(() => { setFooterVisible(true); footerTimer.current = setTimeout(() => setFooterVisible(false), 3000); return () => { if (footerTimer.current) clearTimeout(footerTimer.current); }; }, [session]);
   useEffect(() => { if (autoScroll.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [turns, error]);
   const latest = [...turns].reverse().find((turn) => turn.role === "assistant");
   const stop = async () => { const active = request.current; request.current = ""; setStreaming(false); if (active) await api.cancelAi(active).catch((reason) => setError(String(reason))); };
-  const close = () => { void stop(); void api.hideWindow("action"); };
+  const close = () => { void stop(); void api.hideWindow(windowLabel); };
   const copy = async () => {
     if (!latest?.content || streaming) return;
     try { await api.copyText(latest.content); setCopied(true); setTimeout(() => setCopied(false), 1400); }
@@ -86,7 +97,7 @@ export function ActionWindow() {
   const Icon = selectionAction?.icon ?? Sparkles;
   const revealFooter = () => { setFooterVisible(true); if (footerTimer.current) clearTimeout(footerTimer.current); footerTimer.current = setTimeout(() => setFooterVisible(false), 3000); };
   return <div className="window-frame" style={{ opacity: opacity / 100 }} onMouseMove={revealFooter} onFocusCapture={revealFooter}>
-    <WindowHeader label="action" title={<><Icon size={14} /><span>{selectionAction?.name ?? "翻译"}</span></>} pinned={pinned} opacity={opacity} session={session} onPinned={setPinned} onOpacity={setOpacity} onClose={close} onError={setError} />
+    <WindowHeader label={windowLabel} title={<><Icon size={14} /><span>{selectionAction?.name ?? "翻译"}</span></>} pinned={pinned} opacity={opacity} session={session} onPinned={setPinned} onOpacity={setOpacity} onClose={close} onError={setError} />
     <div ref={scrollRef} className="window-content action-content" onScroll={() => { const element = scrollRef.current; if (element) autoScroll.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32; }}>
       {action === "translate" && <div className="translation-controls"><span className="detected-language"><Globe2 size={13} />自动检测</span><ArrowRight size={16} className="text-[var(--text-secondary)]" /><select disabled={streaming} aria-label="翻译目标语言" className="cs-select" value={targetLang} onChange={(event) => { setTargetLang(event.target.value); void startRun(action, source, event.target.value, effort); }}><option value="zh-CN">中文（简体）</option><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option><option value="fr">法语</option></select><button className="cs-icon-button" aria-label="翻译设置" title="翻译设置" onClick={() => void api.openSettings()}><Settings2 size={14} /></button><button className="original-toggle" aria-expanded={showOriginal} onClick={() => setShowOriginal(!showOriginal)}>{showOriginal ? "隐藏原文" : "显示原文"}<ChevronDown size={14} style={{ transform: showOriginal ? "rotate(180deg)" : undefined }} /></button></div>}
       {source && showOriginal && <div className="window-source">{source}<div className="flex justify-end"><button className="cs-icon-button" aria-label="复制原文" onClick={() => void api.copyText(source).catch((reason) => setError(String(reason)))}><Copy size={12} /></button></div></div>}

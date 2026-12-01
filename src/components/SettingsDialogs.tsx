@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Eye, EyeOff, Loader2, Plus, Trash2 } from "lucide-react";
 import { api, type AppSettings, type CustomAction, type ProviderConfig } from "../lib/tauri";
-import { ACTION_ICONS, DEFAULT_BLACKLIST } from "../lib/selection";
+import { ACTION_ICONS } from "../lib/selection";
 import { Modal } from "./SettingsPrimitives";
 
 export function ProviderDialog({ settings, onSave, onClose }: {
@@ -96,7 +96,6 @@ export function FilterDialog({ mode, values, onSave, onClose }: {
     <p className="cs-field-hint">{mode === "blacklist" ? "以下应用不显示划词工具栏。" : "仅在以下应用显示划词工具栏。"} Windows 填写进程名（如 notepad.exe），macOS 填写 Bundle ID。</p>
     <div className="cs-input-row mt-4"><input aria-label="应用标识" className="cs-input" placeholder="例如 notepad.exe" value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); add(); } }} /><button className="cs-button" disabled={!input.trim()} onClick={add}><Plus size={14} />添加</button></div>
     <div className="filter-list">{items.length ? items.map((item) => <div className="filter-list-row" key={item}><span>{item}</span><button className="cs-icon-button danger" aria-label={`移除 ${item}`} onClick={() => setItems(items.filter((value) => value !== item))}><Trash2 size={14} /></button></div>) : <p className="cs-empty">列表为空</p>}</div>
-    {mode === "blacklist" && <button className="cs-link mt-4" onClick={() => setItems(DEFAULT_BLACKLIST)}>恢复默认黑名单</button>}
   </Modal>;
 }
 

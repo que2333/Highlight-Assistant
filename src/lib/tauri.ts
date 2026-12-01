@@ -41,6 +41,7 @@ export interface AppSettings {
   autoPopupOnSelect: boolean;
   translateTargetLang: string;
   blacklist: string[];
+  blacklistPresetsRemoved: boolean;
   whitelist: string[];
   selectionFilterMode: "off" | "whitelist" | "blacklist";
   toolbarCompact: boolean;
@@ -56,6 +57,7 @@ export interface AppSettings {
   rememberWindowSize: boolean;
   autoClose: boolean;
   autoPin: boolean;
+  quickAskPinned: boolean | null;
   windowOpacity: number;
   selectionActionOrder: string[];
   customActions: CustomAction[];
@@ -80,6 +82,7 @@ export interface ActionOpenPayload {
   text: string;
   targetLang: string;
   reasoningEffort: ReasoningEffort;
+  pinned: boolean;
 }
 
 export interface AiChunkPayload {
@@ -108,6 +111,7 @@ export function createRequestId(): string {
 export const api = {
   getPlatform: () => invoke<string>("get_platform"),
   getSettings: () => invoke<AppSettings>("get_settings"),
+  getActionContext: () => invoke<ActionOpenPayload>("get_action_context"),
   getStartupWarning: () => invoke<string | null>("get_startup_warning"),
   saveSettings: (newSettings: AppSettings) =>
     invoke<AppSettings>("save_app_settings", { newSettings }),

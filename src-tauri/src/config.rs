@@ -7,6 +7,13 @@ pub const DEFAULT_MODEL: &str = "deepseek-v4.1-flash";
 pub const DEFAULT_PROVIDER_ID: &str = "opencode-go";
 pub const DEFAULT_QUICK_ASK_SHORTCUT: &str = "Alt+Space";
 
+const LEGACY_BLACKLIST_PRESETS: &[&str] = &[
+    "explorer.exe", "snipaste.exe", "pixpin.exe", "sharex.exe", "snippingtool.exe",
+    "excel.exe", "powerpnt.exe", "photoshop.exe", "illustrator.exe", "blender.exe", "mstsc.exe",
+    "com.apple.finder", "com.adobe.photoshop", "com.adobe.illustrator", "com.figma.desktop",
+    "org.blenderfoundation.blender",
+];
+
 fn default_translate_effort() -> String {
     "none".to_string()
 }
@@ -80,6 +87,8 @@ pub struct AppSettings {
     pub translate_target_lang: String,
     pub blacklist: Vec<String>,
     #[serde(default)]
+    pub blacklist_presets_removed: bool,
+    #[serde(default)]
     pub whitelist: Vec<String>,
     #[serde(default = "default_selection_filter_mode")]
     pub selection_filter_mode: String,
@@ -109,6 +118,8 @@ pub struct AppSettings {
     pub auto_close: bool,
     #[serde(default = "default_true")]
     pub auto_pin: bool,
+    #[serde(default)]
+    pub quick_ask_pinned: Option<bool>,
     #[serde(default = "default_opacity")]
     pub window_opacity: u8,
     #[serde(default = "default_action_order")]
@@ -122,9 +133,17 @@ pub struct AppSettings {
 }
 
 impl AppSettings {
+    pub fn quick_ask_is_pinned(&self) -> bool {
+        self.quick_ask_pinned.unwrap_or(self.auto_pin)
+    }
+
     /// Ensures `providers` is populated and top-level `base_url` / `api_key` / `model`
     /// always mirror the currently active provider.
     pub fn normalize_providers(&mut self) {
+        if !self.blacklist_presets_removed {
+            self.blacklist.retain(|app| !LEGACY_BLACKLIST_PRESETS.iter().any(|preset| app.trim().eq_ignore_ascii_case(preset)));
+            self.blacklist_presets_removed = true;
+        }
         if self.providers.is_empty() {
             let api_key = if self.api_key.trim().is_empty() {
                 read_opencode_go_api_key().unwrap_or_default()
@@ -210,7 +229,8 @@ impl Default for AppSettings {
             selection_enabled: true,
             auto_popup_on_select: true,
             translate_target_lang: "zh-CN".to_string(),
-            blacklist: default_blacklist(),
+            blacklist: Vec::new(),
+            blacklist_presets_removed: true,
             whitelist: Vec::new(),
             selection_filter_mode: default_selection_filter_mode(),
             toolbar_compact: false,
@@ -227,47 +247,13 @@ impl Default for AppSettings {
             action_window_size: None,
             auto_close: true,
             auto_pin: true,
+            quick_ask_pinned: None,
             window_opacity: default_opacity(),
             selection_action_order: default_action_order(),
             custom_actions: Vec::new(),
             translate_provider_id: String::new(),
             search_url: default_search_url(),
         }
-    }
-}
-
-/// Predefined blacklist adapted from CherryStudio's selectionConfig.ts to avoid
-/// triggering text selection in file managers, screenshot tools, CAD, and design apps.
-pub fn default_blacklist() -> Vec<String> {
-    #[cfg(target_os = "macos")]
-    {
-        vec![
-            "com.apple.finder".to_string(),
-            "com.adobe.photoshop".to_string(),
-            "com.adobe.illustrator".to_string(),
-            "com.figma.desktop".to_string(),
-            "org.blenderfoundation.blender".to_string(),
-        ]
-    }
-    #[cfg(target_os = "windows")]
-    {
-        vec![
-            "explorer.exe".to_string(),
-            "snipaste.exe".to_string(),
-            "pixpin.exe".to_string(),
-            "sharex.exe".to_string(),
-            "snippingtool.exe".to_string(),
-            "excel.exe".to_string(),
-            "powerpnt.exe".to_string(),
-            "photoshop.exe".to_string(),
-            "illustrator.exe".to_string(),
-            "blender.exe".to_string(),
-            "mstsc.exe".to_string(),
-        ]
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        vec![]
     }
 }
 
@@ -280,7 +266,9 @@ pub fn load_settings() -> AppSettings {
     let path = settings_path();
     if let Ok(raw) = fs::read_to_string(&path) {
         if let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw) {
+            let migrate_blacklist = !parsed.blacklist_presets_removed;
             parsed.normalize_providers();
+            if migrate_blacklist { let _ = save_settings(&parsed); }
             return parsed;
         }
     }
@@ -357,6 +345,47 @@ mod tests {
         assert_eq!(settings.window_opacity, 100);
         let restored: AppSettings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(restored.selection_actions, settings.selection_actions);
+    }
+
+    #[test]
+    fn quick_ask_remembers_an_explicit_pin_choice_after_reload() {
+        for pinned in [false, true] {
+            let mut settings = legacy_settings();
+            settings.auto_pin = !pinned;
+            settings.quick_ask_pinned = Some(pinned);
+            let restored: AppSettings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+            assert_eq!(restored.quick_ask_pinned, Some(pinned));
+            assert_eq!(restored.quick_ask_is_pinned(), pinned);
+        }
+    }
+
+    #[test]
+    fn legacy_quick_ask_uses_auto_pin_until_a_manual_choice_is_saved() {
+        let mut settings = legacy_settings();
+        assert!(settings.quick_ask_is_pinned());
+        settings.auto_pin = false;
+        assert!(!settings.quick_ask_is_pinned());
+        assert_eq!(settings.quick_ask_pinned, None);
+    }
+
+    #[test]
+    fn blacklist_migration_removes_presets_once_and_preserves_custom_entries() {
+        let mut settings = legacy_settings();
+        settings.api_key = "test-key".into();
+        settings.blacklist = LEGACY_BLACKLIST_PRESETS.iter().map(|app| app.to_uppercase()).collect();
+        settings.blacklist.push("custom-app.exe".into());
+        settings.normalize_providers();
+        assert_eq!(settings.blacklist, vec!["custom-app.exe"]);
+        assert!(settings.blacklist_presets_removed);
+        settings.blacklist.push("explorer.exe".into());
+        let mut restored: AppSettings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        restored.normalize_providers();
+        assert_eq!(restored.blacklist, vec!["custom-app.exe", "explorer.exe"]);
+    }
+
+    #[test]
+    fn new_settings_have_an_empty_blacklist() {
+        assert!(AppSettings::default().blacklist.is_empty());
     }
 
     #[test]

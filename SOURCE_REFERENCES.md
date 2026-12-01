@@ -9,6 +9,7 @@
 - 工具栏：`src/renderer/components/selection/SelectionToolbarView.tsx`
 - 工具栏事件：`src/renderer/windows/selection/toolbar/SelectionToolbar.tsx`
 - 功能窗口：`src/renderer/windows/selection/action/`
+- 结果窗口创建与会话：`src/main/services/selection/SelectionService.ts`
 - 字体：`src/renderer/assets/styles/font.css`
 - 颜色与组件令牌：`packages/ui/src/styles/`
 - 对话顶部栏：`src/renderer/pages/home/components/ChatNavbar.tsx`
@@ -26,6 +27,7 @@
 
 已接入取词触发方式、工具栏紧凑模式、动作启用与排序、自定义提示词、翻译模型、跟随位置、记住结果窗口大小、自动关闭、自动置顶与透明度。
 复制后保留工具栏并显示成功状态；引用把所选内容放入本项目快捷问答输入框。
+2026-12-01 按用户要求改为独立多开的划词结果窗口，分别管理内容、置顶、模型请求与关闭清理；快捷问答的手动置顶选择持久保存。删除默认黑名单和恢复预设入口，升级时一次性移除原有预设项，保留其他用户自定义项。
 
 ## 独立应用的范围
 

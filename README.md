@@ -12,7 +12,8 @@
      - **macOS**：`CGEventTap` 监听 + `AXUIElement` 辅助功能优先零剪贴板取词 + 剪贴板备份/还原兜底；部分应用可能限制选区读取。
      - **Windows**：`WH_MOUSE_LL` 监听 + `IUIAutomation TextPattern` 优先取词 + `Ctrl+C` 剪贴板备份/还原兜底 + `WS_EX_NOACTIVATE` 不抢焦点浮窗。
    - 设置页按「工具栏 / 功能窗口 / 功能 / 高级」分类，按 Cherry Studio 源码对照字体、颜色、尺寸和控件交互。设置自动保存。
-   - 支持窗口跟随位置、记住大小、自动关闭、自动置顶、透明度，以及应用白名单 / 黑名单。
+   - 支持窗口跟随位置、记住大小、自动关闭、自动置顶、透明度，以及应用白名单 / 黑名单。黑名单默认为空，升级时移除旧版预设项，保留其他自定义项。
+   - 解释、翻译等划词结果使用独立窗口；置顶保留的结果不会被下一次划词覆盖，每个窗口分别控制置顶、最小化、复制、重试和关闭。
 2. **自定义模型供应商 & 任意模型 ID**
    - 内置 **OpenCode Go**（默认 `deepseek-v4.1-flash`，支持一键从本机 `~/.local/share/opencode/auth.json` 导入 Key）。
    - 支持**添加自定义 OpenAI 兼容供应商**（名称、Base URL、API Key、模型 ID），支持拉取模型列表与连接测试；可单独指定翻译模型。
@@ -20,13 +21,13 @@
    - **划词翻译**：默认关闭思考（`none`），直出译文、极速响应。
    - **划词解释** & **桌面弹窗助手**：可在设置页按场景自由配置思考强度（`默认 / 关闭 / 轻度 / 低 / 中 / 高 / 最大`），快捷问答输入框底部也可临时切换。响应设置采用 Cherry 风格滑杆浮层，支持拖动、滚轮及键盘调节。是否支持由模型服务决定。
 4. **全局快捷键桌面弹窗助手（Cherry 风格）**
-   - 默认快捷键 `Option+Space`（macOS）/ `Alt+Space`（Windows），可在设置中自定义录制，支持多轮追问与 Markdown 渲染。
+   - 默认快捷键 `Option+Space`（macOS）/ `Alt+Space`（Windows），可在设置中自定义录制，支持多轮追问与 Markdown 渲染。快捷问答记住上次手动选择的置顶状态，关闭再打开或重启应用后保留。
    - 顶部可搜索并选择已配置模型；底部提供新对话、清空输入、思考强度、发送和停止。对话只在当前进程中保留。
    - 应用、托盘、悬浮工具栏品牌位与快捷问答左上角使用用户提供并去除外围背景的图标；问 AI 和中央欢迎状态使用独立的单色线性图标。配色按 Cherry 语义区分主题色、绿色开关/成功、红色错误/删除及蓝色链接，标题无灰色底块。
 5. **GitHub Releases 发布入口**
    - 设置页或托盘菜单的「查看发布版本」打开 GitHub Releases，当前 UI 不提供应用内自动下载安装更新。
 
-本项目基于 [LiteAsk](https://github.com/DancingLi/LiteAsk) 开发。划词应用筛选默认名单参考 [Cherry Studio](https://github.com/CherryHQ/cherry-studio) 的选择助手预设，并按本项目的设置模型重新实现。
+本项目基于 [LiteAsk](https://github.com/DancingLi/LiteAsk) 开发，划词设置与窗口交互参考 [Cherry Studio](https://github.com/CherryHQ/cherry-studio) 源码，并按本项目的设置模型重新实现。
 
 界面参考版本、对应源码与独立应用的差异见 [SOURCE_REFERENCES.md](SOURCE_REFERENCES.md)。
 实际功能与限制见 [FEATURE_SUPPORT.md](FEATURE_SUPPORT.md)。不提供朗读、MCP、知识库、笔记引用、附件或语音输入等未接入的功能入口。
@@ -44,7 +45,7 @@ npm run tauri:build    # 打包正式版
 
 ### 在 GitHub 生成 Windows exe
 
-在 Actions 中手动运行 `Build Windows exe` 工作流。完成后，`Highlight-Assistant-Windows-release` 产物包含 Release 模式的独立 `划词助手.exe` 和 NSIS `划词助手_0.2.3_x64-setup.exe` 安装包；安装后的主程序也命名为 `划词助手.exe`。该流程只生成可下载的构建产物，不创建 GitHub Release；使用单独的构建配置关闭更新签名产物生成，不要求配置更新签名密钥，也不修改应用的常规配置。
+在 Actions 中手动运行 `Build Windows exe` 工作流。完成后，`Highlight-Assistant-Windows-release` 产物包含 Release 模式的独立 `划词助手.exe` 和 NSIS `划词助手_0.2.4_x64-setup.exe` 安装包；安装后的主程序也命名为 `划词助手.exe`。该流程只生成可下载的构建产物，不创建 GitHub Release；使用单独的构建配置关闭更新签名产物生成，不要求配置更新签名密钥，也不修改应用的常规配置。
 
 Windows 安装版和独立程序共用 `%APPDATA%\LiteAsk\settings.json` 中的本机配置，沿用旧目录以保留已有设置；覆盖安装不会清空供应商和快捷键，配置文件不会随安装包分发。没有配置时，首次启动还会尝试读取本机 OpenCode Go 已有凭据。
 

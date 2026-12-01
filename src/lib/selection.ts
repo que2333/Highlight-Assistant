@@ -31,12 +31,12 @@ export const BUILTIN_ACTIONS: SelectionAction[] = [
 ];
 
 export const DEFAULT_ACTION_ORDER = BUILTIN_ACTIONS.map((action) => action.id);
-export const DEFAULT_BLACKLIST = ["explorer.exe", "snipaste.exe", "pixpin.exe", "sharex.exe", "snippingtool.exe", "excel.exe", "powerpnt.exe", "photoshop.exe", "illustrator.exe", "blender.exe", "mstsc.exe"];
 
 export function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
   return {
     selectionTriggerMode: "selected", selectionShortcut: "Ctrl+Shift+Space",
     followToolbar: true, rememberWindowSize: false, autoClose: true, autoPin: true,
+    quickAskPinned: null, blacklist: [], blacklistPresetsRemoved: true,
     windowOpacity: 100, selectionActionOrder: DEFAULT_ACTION_ORDER, customActions: [],
     translateProviderId: "", searchUrl: "https://www.bing.com/search?q={{text}}",
     ...settings,

@@ -36,11 +36,11 @@ export function QuickAskWindow() {
   useEffect(() => {
     const apply = (value: AppSettings) => {
       const config = normalizeSettings(value); setSettings(config); configRef.current = config;
-      setPinned(config.autoPin); setOpacity(config.windowOpacity); setEffort(config.quickAskReasoningEffort);
+      setPinned(config.quickAskPinned ?? config.autoPin); setOpacity(config.windowOpacity); setEffort(config.quickAskReasoningEffort);
       setProviderId((current) => config.providers.some((provider) => provider.id === current) ? current : config.activeProviderId);
     };
     void api.getSettings().then(apply).catch((reason) => setError(String(reason)));
-    const open = () => { setSession(createRequestId()); setPinned(configRef.current?.autoPin ?? true); setOpacity(configRef.current?.windowOpacity ?? 100); inputRef.current?.focus(); };
+    const open = () => { setSession(createRequestId()); setPinned(configRef.current?.quickAskPinned ?? configRef.current?.autoPin ?? true); setOpacity(configRef.current?.windowOpacity ?? 100); inputRef.current?.focus(); };
     const listeners = [
       listen<AppSettings>("settings:updated", ({ payload }) => apply(payload)),
       listen("quick-ask:focus", open),
@@ -61,6 +61,13 @@ export function QuickAskWindow() {
   }, [input]);
   const stop = () => { const active = request.current; request.current = ""; setStreaming(false); if (active) void api.cancelAi(active).catch((reason) => setError(String(reason))); };
   const close = () => { stop(); void api.hideWindow("quick-ask"); };
+  const rememberPinned = (value: boolean) => {
+    setPinned(value);
+    if (configRef.current) {
+      const next = { ...configRef.current, quickAskPinned: value };
+      configRef.current = next; setSettings(next);
+    }
+  };
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
@@ -83,7 +90,7 @@ export function QuickAskWindow() {
     <WindowHeader label="quick-ask" className="quick-ask-header" title={<>
       <div className="chat-assistant-badge"><AppIcon size={20} /><span>快捷问答</span></div>
       <ModelPicker providers={settings?.providers ?? []} value={providerId} disabled={streaming || !settings} onChange={setProviderId} />
-    </>} pinned={pinned} opacity={opacity} session={session} onPinned={setPinned} onOpacity={setOpacity} onClose={close} onError={setError}>
+    </>} pinned={pinned} opacity={opacity} session={session} onPinned={rememberPinned} onOpacity={setOpacity} onClose={close} onError={setError}>
       <button className="cs-icon-button" aria-label="打开设置" title="设置" onClick={() => void api.openSettings().catch((reason) => setError(String(reason)))}><Settings size={14} /></button>
     </WindowHeader>
     <div ref={scrollRef} className="window-content quick-ask-content" onScroll={() => { const element = scrollRef.current; if (element) autoScroll.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32; }}>
