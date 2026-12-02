@@ -509,6 +509,10 @@ fn build_translate_system_prompt(target_lang: &str) -> String {
             "你是专业翻译引擎。用户消息就是待翻译的原文，请把它精准、自然地翻译成日文。{}",
             OUTPUT_RULES
         ),
+        "zh-TW" | "ko" | "fr" | "de" | "es" | "it" | "pt" | "ru" => {
+            let language = match target_lang { "zh-TW" => "繁體中文", "ko" => "韩语", "fr" => "法语", "de" => "德语", "es" => "西班牙语", "it" => "意大利语", "pt" => "葡萄牙语", _ => "俄语" };
+            format!("你是专业翻译引擎。用户消息就是待翻译的原文，请把它精准、自然地翻译成{language}。{OUTPUT_RULES}")
+        }
         _ => format!(
             "你是专业翻译引擎。用户消息就是待翻译的原文，请先自动判断翻译方向：\n\
 - 若原文主要是外语（英文、日文、韩文等），翻译成简体中文；\n\
@@ -540,6 +544,14 @@ fn truncate(s: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn additional_translation_languages_do_not_fall_back_to_chinese() {
+        for (code, name) in [("zh-TW", "繁體中文"), ("ko", "韩语"), ("fr", "法语"), ("de", "德语"), ("es", "西班牙语"), ("it", "意大利语"), ("pt", "葡萄牙语"), ("ru", "俄语")] {
+            assert!(build_translate_system_prompt(code).contains(name));
+            assert!(AiManager::build_image_messages("translate", code)[0].content.contains(code));
+        }
+    }
 
     #[test]
     fn screenshots_send_a_real_image_part_and_keep_text_messages_unchanged() {

@@ -1,0 +1,91 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { Copy, Download, Expand, FlipHorizontal2, FlipVertical2, FolderOpen, Image, Pencil, Pin, RefreshCw, RotateCcw, RotateCw, Scan, Settings2, Trash2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { AppIcon } from "../components/AppIcon";
+import { api, type ScreenshotLibraryItem } from "../lib/tauri";
+
+const thumbnailTasks: (() => Promise<void>)[] = [];
+let activeThumbnails = 0;
+function enqueueThumbnail(task: () => Promise<void>) {
+  thumbnailTasks.push(task);
+  const drain = () => {
+    while (activeThumbnails < 2 && thumbnailTasks.length) {
+      activeThumbnails++;
+      void thumbnailTasks.shift()!().finally(() => { activeThumbnails--; drain(); });
+    }
+  };
+  drain();
+}
+
+function Thumbnail({ item }: { item: ScreenshotLibraryItem }) {
+  const root = useRef<HTMLDivElement>(null), [source, setSource] = useState(""), [error, setError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      enqueueThumbnail(async () => { if (!active) return; try { const image = await api.getScreenshotThumbnail(item.path); if (active) setSource(image); } catch { if (active) setError(true); } });
+    }, { rootMargin: "120px" });
+    if (root.current) observer.observe(root.current);
+    return () => { active = false; observer.disconnect(); };
+  }, [item.path]);
+  return <div className="xw-image-thumbnail" ref={root}>{source ? <img src={source} alt="截图" draggable={false} /> : <Image size={28} />}{error && <span>无法读取图片</span>}</div>;
+}
+
+export function ScreenshotLibraryWindow() {
+  const [items, setItems] = useState<ScreenshotLibraryItem[]>([]), [error, setError] = useState(""), [loading, setLoading] = useState(false);
+  const [opened, setOpened] = useState<ScreenshotLibraryItem | null>(null), [source, setSource] = useState("");
+  const [rotation, setRotation] = useState(0), [flipX, setFlipX] = useState(false), [flipY, setFlipY] = useState(false), [zoom, setZoom] = useState<number | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null), panDrag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+  const [imageSize, setImageSize] = useState({ width: 0, height: 0 }), [stageSize, setStageSize] = useState({ width: 0, height: 0 }), [pan, setPan] = useState({ x: 0, y: 0 });
+  const [confirm, setConfirm] = useState<ScreenshotLibraryItem | null>(null);
+  const guard = (promise: Promise<unknown>) => void promise.catch(reason => setError(String(reason)));
+  const refresh = useCallback(async () => { setLoading(true); try { setItems(await api.listScreenshotLibrary()); setError(""); } catch (reason) { setError(String(reason)); } finally { setLoading(false); } }, []);
+  useEffect(() => { void refresh(); const listener = listen("screenshot:library-updated", () => void refresh()); return () => { void listener.then(unlisten => unlisten()); }; }, [refresh]);
+  useEffect(() => {
+    if (!opened) { setSource(""); return; }
+    let active = true; setSource(""); setRotation(0); setFlipX(false); setFlipY(false); setZoom(null); setPan({ x: 0, y: 0 }); setImageSize({ width: 0, height: 0 });
+    void api.getScreenshotThumbnail(opened.path, true).then(image => { if (active) setSource(image); }).catch(reason => { if (active) setError(String(reason)); });
+    return () => { active = false; };
+  }, [opened]);
+  useEffect(() => {
+    if (!opened || !stageRef.current) return;
+    const observer = new ResizeObserver(entries => { const size = entries[0]?.contentRect; if (size) setStageSize({ width: size.width, height: size.height }); });
+    observer.observe(stageRef.current); return () => observer.disconnect();
+  }, [opened]);
+  const fit = imageSize.width && imageSize.height ? Math.min(1, stageSize.width * .9 / (rotation % 2 ? imageSize.height : imageSize.width), stageSize.height * .9 / (rotation % 2 ? imageSize.width : imageSize.height)) : 1;
+  const displayZoom = zoom ?? fit;
+  const zoomBy = (direction: number) => setZoom(value => Math.min(8, Math.max(.1, (value ?? fit) + direction * .1)));
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { if (confirm) setConfirm(null); else setOpened(null); }
+      if (!opened || confirm || (event.target as HTMLElement).closest("input,select,textarea")) return;
+      if ((event.ctrlKey || event.metaKey) && event.code === "KeyC") { event.preventDefault(); guard(api.openLibraryImage(opened.path, "copy", rotation, flipX, flipY)); }
+      if (event.code === "ArrowLeft" || event.code === "ArrowRight") { const index = items.findIndex(item => item.path === opened.path), next = items[index + (event.code === "ArrowRight" ? 1 : -1)]; if (next) setOpened(next); }
+    };
+    window.addEventListener("keydown", keydown); return () => window.removeEventListener("keydown", keydown);
+  }, [opened, confirm, items, rotation, flipX, flipY]);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const groups = new Map<string, ScreenshotLibraryItem[]>();
+  for (const item of items) {
+    const date = new Date(item.created * 1000), age = Math.floor((today.getTime() - new Date(date).setHours(0, 0, 0, 0)) / 86400000);
+    const label = age === 0 ? "最近" : age === 1 ? "昨天" : date.toLocaleDateString("zh-CN");
+    groups.set(label, [...groups.get(label) ?? [], item]);
+  }
+  const action = (kind: "pin" | "edit" | "copy" | "save") => { if (!opened) return; guard(api.openLibraryImage(opened.path, kind, rotation, flipX, flipY).then(() => { if (kind === "edit") setOpened(null); })); };
+  return <main className="xw-library"><header><h1><AppIcon size={30} />我的图片</h1><div><button aria-label="刷新图库" disabled={loading} onClick={() => void refresh()}><RefreshCw size={18} /></button><button aria-label="打开图片文件夹" onClick={() => guard(api.openScreenshotFolder())}><FolderOpen size={18} /></button><button aria-label="打开设置" onClick={() => guard(api.openSettings())}><Settings2 size={18} /></button></div></header>
+    <div className="xw-library-content">{[...groups].map(([title, entries]) => <section key={title}><h2>{title}</h2><div className="xw-library-grid">{entries.map(item => <article key={item.path} className="xw-library-card"><button className="xw-image-open" aria-label={`查看截图 ${new Date(item.created * 1000).toLocaleTimeString()}`} onClick={() => setOpened(item)}><Thumbnail item={item} /></button><footer><span>{new Date(item.created * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</span><div><button aria-label="贴图" onClick={() => guard(api.openLibraryImage(item.path, "pin"))}><Pin size={14} /></button><button aria-label="编辑截图" onClick={() => guard(api.openLibraryImage(item.path, "edit"))}><Pencil size={14} /></button><button aria-label="删除截图" onClick={() => setConfirm(item)}><Trash2 size={14} /></button></div></footer></article>)}</div></section>)}{!loading && !items.length && <div className="xw-library-empty"><Image size={40} /><p>还没有图片</p><button className="xw-primary" onClick={() => guard(api.startScreenshot("screenshot"))}>开始截图</button></div>}</div>
+    <button className="xw-library-capture" aria-label="开始截图" onClick={() => guard(api.startScreenshot("screenshot"))}><Scan size={28} /></button>
+    {opened && <div className="xw-image-preview" role="dialog" aria-modal="true" aria-label="图片预览"><button className="xw-preview-close" aria-label="关闭预览" onClick={() => setOpened(null)}><X size={22} /></button><div ref={stageRef} className="xw-preview-stage" onWheel={event => zoomBy(event.deltaY < 0 ? 1 : -1)}
+      onPointerDown={event => { if (event.button !== 0) return; panDrag.current = { x: event.clientX, y: event.clientY, left: pan.x, top: pan.y }; event.currentTarget.setPointerCapture(event.pointerId); }}
+      onPointerMove={event => { const drag = panDrag.current; if (drag) setPan({ x: drag.left + event.clientX - drag.x, y: drag.top + event.clientY - drag.y }); }}
+      onPointerUp={event => { panDrag.current = null; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }} onPointerCancel={() => { panDrag.current = null; }}
+      onDoubleClick={() => { setZoom(value => value === null ? 1 : null); setPan({ x: 0, y: 0 }); }}>{source && <img src={source} alt="图片预览" draggable={false} onLoad={event => setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} style={{ maxWidth: "none", maxHeight: "none", transform: `translate(${pan.x}px, ${pan.y}px) rotate(${rotation * 90}deg) scale(${displayZoom * (flipX ? -1 : 1)}, ${displayZoom * (flipY ? -1 : 1)})` }} />}</div><div className="xw-preview-tools" role="toolbar" aria-label="预览工具">
+      <button aria-label="缩小" onClick={() => zoomBy(-1)}><ZoomOut size={20} /></button><button aria-label="原始大小" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}>{Math.round(displayZoom * 100)}%</button><button aria-label="放大" onClick={() => zoomBy(1)}><ZoomIn size={20} /></button><button aria-label="适应窗口" onClick={() => { setZoom(null); setPan({ x: 0, y: 0 }); }}><Expand size={20} /></button>
+      <span /><button aria-label="向左旋转" onClick={() => setRotation(value => (value + 3) % 4)}><RotateCcw size={20} /></button><button aria-label="向右旋转" onClick={() => setRotation(value => (value + 1) % 4)}><RotateCw size={20} /></button><button aria-label="水平翻转" onClick={() => setFlipX(value => !value)}><FlipHorizontal2 size={20} /></button><button aria-label="垂直翻转" onClick={() => setFlipY(value => !value)}><FlipVertical2 size={20} /></button>
+      <span /><button aria-label="编辑图片" onClick={() => action("edit")}><Pencil size={20} /></button><button aria-label="贴图" onClick={() => action("pin")}><Pin size={20} /></button><button aria-label="保存图片" onClick={() => action("save")}><Download size={20} /></button><button aria-label="复制图片" onClick={() => action("copy")}><Copy size={20} /></button>
+    </div></div>}
+    {confirm && <div className="xw-settings-backdrop"><div className="xw-confirm" role="alertdialog" aria-modal="true" aria-label="删除截图"><h3>确定删除这张图片？</h3><p>此操作不能撤销。</p><footer><button className="xw-outline" onClick={() => setConfirm(null)}>取消</button><button className="xw-primary" onClick={() => guard(api.deleteScreenshotLibraryItem(confirm.path).then(() => { setConfirm(null); void refresh(); }))}>删除</button></footer></div></div>}
+    {error && <div className="xw-library-error" role="alert">{error}<button aria-label="关闭提示" onClick={() => setError("")}><X size={14} /></button></div>}
+  </main>;
+}

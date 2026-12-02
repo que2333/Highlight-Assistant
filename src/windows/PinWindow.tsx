@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent } from "react";
 import { flushSync } from "react-dom";
 import { PhysicalSize, getCurrentWindow } from "@tauri-apps/api/window";
-import { Copy, Download, X, type LucideIcon } from "lucide-react";
+import { Copy, Download, Pencil, X, type LucideIcon } from "lucide-react";
 import { api } from "../lib/tauri";
 
 const MIN_SCALE = 0.2;
@@ -25,7 +25,7 @@ export function PinWindow() {
   }, []);
 
   const save = useCallback(() => {
-    void api.savePin().then((path) => setToast({ text: `已保存：${path}`, title: path })).catch((error) => setToast({ text: String(error), error: true }));
+    void api.savePin().then((path) => { if (path) setToast({ text: `已保存：${path}`, title: path }); }).catch((error) => setToast({ text: String(error), error: true }));
   }, []);
 
   useEffect(() => {
@@ -111,6 +111,7 @@ export function PinWindow() {
     onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest("button")) close(); }} onWheel={onWheel} onContextMenu={(event) => event.preventDefault()}>
     <canvas ref={canvasRef} className="pin-canvas" />
     {ready && <div className="pin-actions" role="toolbar" aria-label="贴图操作">
+      {action("编辑图片", Pencil, () => void api.editPin().catch(error => setToast({ text: String(error), error: true })))}
       {action("复制 Ctrl+C", Copy, copy)}
       {action("保存 Ctrl+S", Download, save)}
       {action("关闭 Esc", X, close)}

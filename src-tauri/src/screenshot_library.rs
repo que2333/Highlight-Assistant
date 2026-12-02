@@ -15,6 +15,9 @@ struct Entry {
     length: u64,
 }
 
+#[derive(Serialize)]
+pub struct LibraryItem { pub path: String, pub created: u64 }
+
 pub fn timestamp() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
@@ -32,6 +35,35 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 impl Library {
+    pub fn list(&self) -> Vec<LibraryItem> {
+        let mut entries: Vec<_> = self.entries.iter().filter(|entry| self.managed_path(&entry.path)).map(|entry| LibraryItem { path: entry.path.display().to_string(), created: entry.created }).collect();
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.created));
+        entries
+    }
+
+    pub fn managed_path(&self, path: &Path) -> bool {
+        self.entries.iter().any(|entry| entry.path == path && entry.path.is_absolute() && fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == entry.length && modified(&metadata) == entry.modified))
+    }
+
+    pub fn read(&self, path: &Path) -> Result<Vec<u8>, String> {
+        if !self.managed_path(path) { return Err("图片已被移除或修改，请刷新图库".to_string()); }
+        fs::read(path).map_err(|error| error.to_string())
+    }
+
+    pub fn remove(&mut self, index: &Path, path: Option<&Path>) -> Result<usize, String> {
+        let mut removed = 0;
+        let mut failure = None;
+        self.entries.retain(|entry| {
+            if path.is_some_and(|target| target != entry.path) { return true; }
+            let unchanged = entry.path.is_absolute() && fs::symlink_metadata(&entry.path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == entry.length && modified(&metadata) == entry.modified);
+            if !unchanged { return false; }
+            match fs::remove_file(&entry.path) { Ok(()) => { removed += 1; false }, Err(error) => { failure = Some(error); true } }
+        });
+        self.persist(index)?;
+        if let Some(error) = failure { return Err(format!("部分图片未能删除：{error}")); }
+        Ok(removed)
+    }
+
     pub fn load(index: &Path) -> Result<Self, String> {
         match fs::read(index) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| format!("读取截图保存记录失败：{error}")),
@@ -88,6 +120,26 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_delete_and_clear_leave_manual_or_replaced_files_intact() {
+        let dir = std::env::temp_dir().join(format!("ha-library-clear-{}", Uuid::new_v4()));
+        let index = dir.join("library.json");
+        let mut library = Library::default();
+        let first = library.save(&index, &dir, "first", b"one").unwrap();
+        let second = library.save(&index, &dir, "second", b"two").unwrap();
+        let modified = library.save(&index, &dir, "modified", b"three").unwrap();
+        let manual = dir.join("manual.png");
+        fs::write(&manual, b"manual").unwrap(); fs::write(&modified, b"changed by user").unwrap();
+        assert_eq!(library.list().len(), 2);
+        assert!(library.read(&manual).is_err()); assert!(library.read(&modified).is_err());
+        assert_eq!(library.remove(&index, Some(&first)).unwrap(), 1);
+        assert!(!first.exists() && second.exists());
+        assert_eq!(library.remove(&index, None).unwrap(), 1);
+        assert!(manual.exists() && modified.exists());
+        assert!(Library::load(&index).unwrap().list().is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn retention_only_removes_expired_unchanged_managed_images() {

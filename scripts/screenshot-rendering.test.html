@@ -6,7 +6,7 @@
 <h1>截图像素回归检查</h1>
 <pre id="results">运行中</pre>
 <script type="module">
-import { drawScene, renderRegion } from '/src/lib/screenshot.ts';
+import { clearScreenshotEffects, drawScene, renderRegion } from '/src/lib/screenshot.ts';
 
 const source = document.createElement('canvas');
 source.width = 400;
@@ -96,6 +96,51 @@ check('预览和导出逐字节一致，叠加标注保留', () => {
   const exported = renderRegion(source, region, shapes);
   assert(same(visible, exported), '导出和预览不一致');
   assert(same(pixel(exported, 70, 50), [242, 43, 36, 255]), '叠加标注丢失');
+});
+
+check('多个高亮孔共享背景，不重复叠加变暗并保留重叠清晰区', () => {
+  const first = { kind: 'highlight', x1: 130, y1: 90, x2: 200, y2: 150, size: 0, opacity: .5, blur: 0, shape: 'rect' };
+  const second = { ...first, x1: 170, y1: 110, x2: 230, y2: 170 };
+  const output = renderRegion(source, region, [first, second]);
+  assert(same(pixel(output, 60, 40), pixel(original, 60, 40)), '重叠清晰区被变暗');
+  const outside = pixel(output, 170, 120), expected = pixel(original, 170, 120);
+  for (let index = 0; index < 3; index++) assert(Math.abs(outside[index] - expected[index] * .5) <= 1, '外围变暗超过一次');
+});
+check('椭圆高亮保留中心而非矩形四角，不透明度零可以完全关闭变暗', () => {
+  const shape = { kind: 'highlight', x1: 140, y1: 100, x2: 220, y2: 180, size: 0, opacity: .5, blur: 0, shape: 'ellipse' };
+  const output = renderRegion(source, region, [shape]);
+  assert(same(pixel(output, 60, 60), pixel(original, 60, 60)), '椭圆中心不清晰');
+  assert(!same(pixel(output, 22, 22), pixel(original, 22, 22)), '椭圆外角被错误擦除');
+  assert(same(renderRegion(source, region, [{ ...shape, opacity: 0 }]), original), '零不透明度仍然变暗');
+});
+check('高亮模糊与变暗同时作用，清晰区和导出不透明度正常', () => {
+  const shape = { kind: 'highlight', x1: 140, y1: 100, x2: 220, y2: 180, size: 0, opacity: .3, blur: 10, shape: 'roundRect' };
+  const both = renderRegion(source, region, [shape]);
+  const dim = renderRegion(source, region, [{ ...shape, blur: 0 }]);
+  assert(!same(both, dim), '模糊没有与变暗同时生效');
+  assert(same(pixel(both, 60, 60), pixel(original, 60, 60)), '清晰区被模糊');
+  for (let offset = 3; offset < both.length; offset += 4) assert(both[offset] === 255, '输出出现透明像素');
+});
+check('六种箭头端点产生不同图像，虚线样式进入实际成品', () => {
+  const base = { kind: 'arrow', x1: 140, y1: 140, x2: 290, y2: 140, color: '#027FFF', width: 3 };
+  const styles = ['triangle','doubleTriangle','arrow','angle','doubleAngle','doubleMark'];
+  const images = styles.map(style => renderRegion(source, region, [{ ...base, style }]));
+  for (let index = 0; index < images.length; index++) for (let other = 0; other < index; other++) assert(!same(images[index], images[other]), '两个端点样式输出相同');
+  assert(!same(images[0], renderRegion(source, region, [{ ...base, dash: [5,5] }])), '虚线没有导出');
+});
+check('序号说明框和连接线随数字一起导出', () => {
+  const serial = { kind: 'number', x: 150, y: 120, size: 12, color: '#027FFF', value: 2, fontSize: 14, text: '检查', textX: 200, textY: 110 };
+  const output = renderRegion(source, region, [serial]);
+  const circleOnly = renderRegion(source, region, [{ ...serial, text: '' }]);
+  assert(!same(output, circleOnly), '说明框和线没有导出');
+  assert(same(pixel(output, 140, 60), [255,255,255,255]), '说明框背景错误');
+});
+check('更换截图底图并清缓存后不复用上一张马赛克', () => {
+  renderRegion(source, region, [brush]);
+  sourceContext.fillStyle = '#0180fa'; sourceContext.fillRect(0, 0, source.width, source.height);
+  clearScreenshotEffects(source);
+  const output = renderRegion(source, region, [brush]);
+  assert(same(pixel(output, 80, 50), [1,128,250,255]), '马赛克串到上一次截图');
 });
 
 document.getElementById('results').textContent = results.join('\n');

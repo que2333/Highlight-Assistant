@@ -107,6 +107,7 @@ fn save_app_settings(
         return Err("长截图快捷键不能与截图、快捷问答或取词快捷键相同".to_string());
     }
     screenshot::screenshot_dir(&new_settings)?;
+    screenshot::manual_save_dir(&new_settings)?;
     let old_shortcut = state.current_shortcut.lock().clone();
     let was_paused = state.shortcut_recording.load(Ordering::SeqCst);
     new_settings.action_window_size = old_settings.action_window_size;
@@ -417,7 +418,7 @@ fn open_settings(app: AppHandle) {
 
 #[tauri::command]
 fn set_translate_target(app: AppHandle, state: State<'_, AppState>, language: String) -> Result<(), String> {
-    if !["zh-CN", "en", "ja", "ko", "fr"].contains(&language.as_str()) { return Err("不支持的目标语言".to_string()); }
+    if !["zh-CN", "zh-TW", "en", "ja", "ko", "fr", "de", "es", "it", "pt", "ru"].contains(&language.as_str()) { return Err("不支持的目标语言".to_string()); }
     let mut settings = state.settings.lock();
     let mut next = settings.clone();
     next.translate_target_lang = language;
@@ -1107,6 +1108,17 @@ pub fn run() {
             screenshot::get_screenshot_image,
             screenshot::screenshot_ready,
             screenshot::cancel_screenshot,
+            screenshot::detect_screenshot_qr,
+            screenshot::open_qr_result,
+            screenshot::get_qr_result,
+            screenshot::start_screenshot,
+            screenshot::open_screenshot_library,
+            screenshot::list_screenshot_library,
+            screenshot::get_screenshot_thumbnail,
+            screenshot::delete_screenshot_library_item,
+            screenshot::clear_screenshot_library,
+            screenshot::open_library_image,
+            screenshot::edit_pin,
             screenshot::finish_screenshot,
             screenshot::get_pin_info,
             screenshot::get_pin_image,

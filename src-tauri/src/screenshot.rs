@@ -1,6 +1,6 @@
 use crate::{capture, config::AppSettings, selection, AppState};
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -39,6 +39,8 @@ pub struct SessionInfo {
     /// Monitor bounds in image pixels, relative to the captured virtual desktop.
     pub monitors: Vec<Rect>,
     pub windows: Vec<Rect>,
+    pub initial: Option<Rect>,
+    pub scale_factor: Option<f64>,
 }
 
 struct Session {
@@ -47,6 +49,7 @@ struct Session {
     rgba: Vec<u8>,
     shown: bool,
     finishing: bool,
+    edit_view: Option<Rect>,
 }
 
 struct PinImage {
@@ -64,6 +67,16 @@ pub struct PinInfo {
     pub height: u32,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QrCode {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub content: String,
+}
+
 #[derive(Default)]
 pub struct ScreenshotState {
     busy: AtomicBool,
@@ -72,6 +85,7 @@ pub struct ScreenshotState {
     hidden: Mutex<Vec<String>>,
     pins: Mutex<HashMap<String, PinImage>>,
     library: Mutex<()>,
+    qr_results: Mutex<HashMap<String, Vec<QrCode>>>,
 }
 
 pub fn is_active(app: &AppHandle) -> bool {
@@ -136,12 +150,17 @@ async fn begin(app: &AppHandle, delay_ms: u64) -> Result<(), String> {
         }).collect();
     let state = app.state::<ScreenshotState>();
     let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
-    let info = SessionInfo { id, width: image.width, height: image.height, monitors, windows };
+    let info = SessionInfo { id, width: image.width, height: image.height, monitors, windows, initial: None, scale_factor: None };
     let origin = (image.x, image.y);
-    *state.session.lock() = Some(Session { info: info.clone(), origin, rgba: image.rgba, shown: false, finishing: false });
+    *state.session.lock() = Some(Session { info: info.clone(), origin, rgba: image.rgba, shown: false, finishing: false, edit_view: None });
     let overlay = app.get_webview_window(OVERLAY_LABEL).ok_or("找不到截图窗口")?;
     place_window(&overlay, origin, info.width, info.height);
     app.emit_to(OVERLAY_LABEL, "screenshot:start", info).map_err(|error| error.to_string())?;
+    arm_ready_timeout(app, id);
+    Ok(())
+}
+
+fn arm_ready_timeout(app: &AppHandle, id: u64) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(READY_TIMEOUT).await;
@@ -156,7 +175,6 @@ async fn begin(app: &AppHandle, delay_ms: u64) -> Result<(), String> {
             end_session(&handle, Some(id));
         }
     });
-    Ok(())
 }
 
 /// Applies physical geometry twice: crossing a DPI boundary can make the first move rescale the window.
@@ -227,9 +245,10 @@ pub fn screenshot_ready(app: AppHandle, state: State<'_, ScreenshotState>, id: u
         let mut guard = state.session.lock();
         let session = guard.as_mut().filter(|session| session.info.id == id).ok_or("截图已结束")?;
         session.shown = true;
-        // The overlay now owns the pixels; keep only what the finish step sends back.
-        session.rgba = Vec::new();
-        (session.origin, session.info.width, session.info.height)
+        match session.edit_view {
+            Some(view) => ((view.x, view.y), view.width, view.height),
+            None => (session.origin, session.info.width, session.info.height),
+        }
     };
     let overlay = app.get_webview_window(OVERLAY_LABEL).ok_or("找不到截图窗口")?;
     place_window(&overlay, origin, width, height);
@@ -242,6 +261,66 @@ pub fn screenshot_ready(app: AppHandle, state: State<'_, ScreenshotState>, id: u
 #[tauri::command]
 pub fn cancel_screenshot(app: AppHandle, id: u64) {
     end_session(&app, Some(id));
+}
+
+#[tauri::command]
+pub async fn detect_screenshot_qr(app: AppHandle, id: u64, rect: crate::region::InputRect) -> Result<Vec<QrCode>, String> {
+    let (width, height, pixels) = {
+        let state = app.state::<ScreenshotState>();
+        let guard = state.session.lock();
+        let session = guard.as_ref().filter(|session| session.info.id == id).ok_or("截图已结束")?;
+        if rect.x < 0 || rect.y < 0 || rect.width == 0 || rect.height == 0
+            || rect.x as u64 + rect.width as u64 > session.info.width as u64
+            || rect.y as u64 + rect.height as u64 > session.info.height as u64 { return Err("二维码选区无效".to_string()); }
+        let mut pixels = Vec::with_capacity(rect.width as usize * rect.height as usize);
+        for row in rect.y as u32..rect.y as u32 + rect.height {
+            for column in rect.x as u32..rect.x as u32 + rect.width {
+                let offset = (row as usize * session.info.width as usize + column as usize) * 4;
+                let pixel = &session.rgba[offset..offset + 3];
+                pixels.push(((pixel[0] as u32 * 299 + pixel[1] as u32 * 587 + pixel[2] as u32 * 114) / 1000) as u8);
+            }
+        }
+        (rect.width as usize, rect.height as usize, pixels)
+    };
+    tauri::async_runtime::spawn_blocking(move || decode_qr(width, height, &pixels)).await.map_err(|error| error.to_string())
+}
+
+fn decode_qr(width: usize, height: usize, pixels: &[u8]) -> Vec<QrCode> {
+    let mut decoder = quircs::Quirc::default();
+    decoder.identify(width, height, pixels).filter_map(|code| {
+        let code = code.ok()?;
+        let decoded = code.decode().ok()?;
+        let content = String::from_utf8(decoded.payload).ok()?;
+        if content.is_empty() { return None; }
+        let left = code.corners.iter().map(|point| point.x).min()?;
+        let top = code.corners.iter().map(|point| point.y).min()?;
+        let right = code.corners.iter().map(|point| point.x).max()?;
+        let bottom = code.corners.iter().map(|point| point.y).max()?;
+        Some(QrCode { x: left, y: top, width: (right - left) as u32, height: (bottom - top) as u32, content })
+    }).collect()
+}
+
+#[tauri::command]
+pub async fn open_qr_result(app: AppHandle, codes: Vec<QrCode>) -> Result<(), String> {
+    if codes.is_empty() { return Err("没有二维码结果".to_string()); }
+    let label = format!("qr-{}", Uuid::new_v4());
+    app.state::<ScreenshotState>().qr_results.lock().insert(label.clone(), codes);
+    let result = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html#/qrcode".into()))
+        .title("二维码").inner_size(460.0, 360.0).min_inner_size(320.0, 200.0)
+        .decorations(false).center().always_on_top(true).build();
+    match result {
+        Ok(window) => {
+            let handle = app.clone();
+            window.on_window_event(move |event| { if matches!(event, WindowEvent::Destroyed) { handle.state::<ScreenshotState>().qr_results.lock().remove(&label); } });
+            Ok(())
+        }
+        Err(error) => { app.state::<ScreenshotState>().qr_results.lock().remove(&label); Err(error.to_string()) }
+    }
+}
+
+#[tauri::command]
+pub fn get_qr_result(app: AppHandle, window: WebviewWindow) -> Vec<QrCode> {
+    app.state::<ScreenshotState>().qr_results.lock().get(window.label()).cloned().unwrap_or_default()
 }
 
 fn header<'a>(request: &'a Request<'_>, name: &str) -> Result<&'a str, String> {
@@ -378,7 +457,6 @@ pub fn screenshot_dir(settings: &AppSettings) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-#[cfg(test)]
 pub fn unique_png_path(dir: &Path, stamp: &str) -> PathBuf {
     let base = format!("划词助手_{stamp}");
     let mut path = dir.join(format!("{base}.png"));
@@ -443,7 +521,7 @@ fn remember_save_dir(app: &AppHandle, dir: &Path) -> Result<(), String> {
     let state = app.state::<AppState>();
     let mut settings = state.settings.lock();
     let mut next = settings.clone();
-    next.screenshot_save_dir = dir.display().to_string();
+    next.screenshot_manual_save_dir = dir.display().to_string();
     crate::config::save_settings(&next)?;
     *settings = next.clone();
     drop(settings);
@@ -452,25 +530,42 @@ fn remember_save_dir(app: &AppHandle, dir: &Path) -> Result<(), String> {
 }
 
 pub fn save_png_dialog(app: &AppHandle, bytes: Vec<u8>) -> Result<String, String> {
-    let dir = screenshot_dir(&app.state::<AppState>().settings.lock())?;
+    let settings = app.state::<AppState>().settings.lock().clone();
+    let dir = manual_save_dir(&settings)?;
+    if !settings.screenshot_save_choose_path {
+        fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+        let path = unique_png_path(&dir, &capture::local_timestamp());
+        crate::screenshot_library::write_atomic(&path, &bytes)?;
+        if settings.screenshot_auto_save { write_png(app, bytes)?; }
+        return Ok(path.display().to_string());
+    }
     let mut dialog = app.dialog().file()
         .set_title("保存截图")
         .set_directory(&dir)
         .set_file_name(format!("划词助手_{}.png", capture::local_timestamp()))
         .add_filter("PNG 图片", &["png"]);
     if let Some(window) = app.webview_windows().values().find(|window| window.is_focused().unwrap_or(false)) { dialog = dialog.set_parent(window); }
-    let path = dialog.blocking_save_file().ok_or("已取消保存，截图已保留")?
-        .into_path().map_err(|error| error.to_string())?;
+    let Some(chosen) = dialog.blocking_save_file() else { return Ok(String::new()); };
+    let path = chosen.into_path().map_err(|error| error.to_string())?;
     crate::screenshot_library::write_atomic(&path, &bytes)?;
     if let Some(parent) = path.parent() { remember_save_dir(app, parent)?; }
+    if settings.screenshot_auto_save { write_png(app, bytes)?; }
     Ok(path.display().to_string())
 }
 
 #[tauri::command]
-pub async fn choose_screenshot_folder(app: AppHandle, window: WebviewWindow) -> Result<Option<String>, String> {
-    let dir = screenshot_dir(&app.state::<AppState>().settings.lock())?;
+pub async fn choose_screenshot_folder(app: AppHandle, window: WebviewWindow, manual: Option<bool>) -> Result<Option<String>, String> {
+    let settings = app.state::<AppState>().settings.lock().clone();
+    let dir = if manual.unwrap_or(false) { manual_save_dir(&settings)? } else { screenshot_dir(&settings)? };
     let chosen = app.dialog().file().set_parent(&window).set_title("选择截图保存文件夹").set_directory(dir).blocking_pick_folder();
     chosen.map(|path| path.into_path().map(|path| path.display().to_string()).map_err(|error| error.to_string())).transpose()
+}
+
+pub fn manual_save_dir(settings: &AppSettings) -> Result<PathBuf, String> {
+    if settings.screenshot_manual_save_dir.is_empty() { return screenshot_dir(settings); }
+    let path = PathBuf::from(&settings.screenshot_manual_save_dir);
+    if !path.is_absolute() { return Err("手动保存位置必须是完整的文件夹路径".to_string()); }
+    Ok(path)
 }
 
 /// Encodes RGBA keeping transparency (device frames have transparent surroundings).
@@ -496,6 +591,7 @@ pub fn write_png(app: &AppHandle, bytes: Vec<u8>) -> Result<String, String> {
     let mut library = crate::screenshot_library::Library::load(&index)?;
     let path = library.save(&index, &dir, &capture::local_timestamp(), &bytes)?;
     if let Err(error) = library.cleanup(&index, settings.screenshot_retention_days, crate::screenshot_library::timestamp()) { eprintln!("[screenshot-library] {error}"); }
+    let _ = app.emit("screenshot:library-updated", ());
     Ok(path.display().to_string())
 }
 
@@ -589,8 +685,9 @@ pub fn get_screenshot_default_dir() -> String {
 }
 
 #[tauri::command]
-pub fn open_screenshot_folder(app: AppHandle) -> Result<(), String> {
-    let dir = screenshot_dir(&app.state::<AppState>().settings.lock())?;
+pub fn open_screenshot_folder(app: AppHandle, manual: Option<bool>) -> Result<(), String> {
+    let settings = app.state::<AppState>().settings.lock().clone();
+    let dir = if manual.unwrap_or(false) { manual_save_dir(&settings)? } else { screenshot_dir(&settings)? };
     fs::create_dir_all(&dir).map_err(|error| format!("无法创建保存文件夹：{error}"))?;
     #[cfg(target_os = "windows")]
     let result = std::process::Command::new("explorer.exe").arg(&dir).spawn();
@@ -601,9 +698,200 @@ pub fn open_screenshot_folder(app: AppHandle) -> Result<(), String> {
     result.map(|_| ()).map_err(|error| format!("无法打开文件夹：{error}"))
 }
 
+#[tauri::command]
+pub fn start_screenshot(app: AppHandle, kind: String) -> Result<(), String> {
+    match kind.as_str() {
+        "screenshot" => trigger(&app, 150),
+        "scroll" => crate::region::trigger(&app, None, 150),
+        "wrap" => crate::wrap::open_chooser(&app, 0),
+        _ => return Err("未知的截图类型".to_string()),
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_screenshot_library(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("screenshot-library") {
+        window.show().map_err(|error| error.to_string())?;
+        return window.set_focus().map_err(|error| error.to_string());
+    }
+    WebviewWindowBuilder::new(&app, "screenshot-library", WebviewUrl::App("index.html#/screenshots".into()))
+        .title("划词助手 · 我的图片").inner_size(1100.0, 740.0).min_inner_size(640.0, 420.0).center().build().map(|_| ()).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn list_screenshot_library(app: AppHandle) -> Result<Vec<crate::screenshot_library::LibraryItem>, String> {
+    let state = app.state::<ScreenshotState>();
+    let _guard = state.library.lock();
+    crate::screenshot_library::Library::load(&library_index()).map(|library| library.list())
+}
+
+fn managed_image(app: &AppHandle, path: &str) -> Result<Vec<u8>, String> {
+    let state = app.state::<ScreenshotState>();
+    let _guard = state.library.lock();
+    crate::screenshot_library::Library::load(&library_index())?.read(Path::new(path))
+}
+
+fn decode_png(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
+    let size = reader.output_buffer_size().filter(|size| *size <= 512 * 1024 * 1024).ok_or("图片尺寸过大")?;
+    let mut buffer = vec![0; size];
+    let frame = reader.next_frame(&mut buffer).map_err(|error| error.to_string())?;
+    buffer.truncate(frame.buffer_size());
+    let pixels = match frame.color_type {
+        png::ColorType::Rgba => buffer,
+        png::ColorType::Rgb => buffer.chunks_exact(3).flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => buffer.chunks_exact(2).flat_map(|pixel| [pixel[0], pixel[0], pixel[0], pixel[1]]).collect(),
+        png::ColorType::Grayscale => buffer.iter().flat_map(|pixel| [*pixel, *pixel, *pixel, 255]).collect(),
+        png::ColorType::Indexed => return Err("图片格式不受支持".to_string()),
+    };
+    Ok((pixels, frame.width, frame.height))
+}
+
+#[tauri::command]
+pub async fn get_screenshot_thumbnail(app: AppHandle, path: String, full: Option<bool>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = managed_image(&app, &path)?;
+        if full.unwrap_or(false) { return Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))); }
+        let (pixels, width, height) = decode_png(&bytes)?;
+        let scale = (360.0 / width as f64).min(240.0 / height as f64).min(1.0);
+        let target_width = (width as f64 * scale).round().max(1.0) as u32;
+        let target_height = (height as f64 * scale).round().max(1.0) as u32;
+        let mut thumbnail = Vec::with_capacity(target_width as usize * target_height as usize * 4);
+        for row in 0..target_height {
+            for column in 0..target_width {
+                let source = (((row as f64 / scale) as u32).min(height - 1) as usize * width as usize + ((column as f64 / scale) as u32).min(width - 1) as usize) * 4;
+                thumbnail.extend_from_slice(&pixels[source..source + 4]);
+            }
+        }
+        Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(encode_png_rgba(&thumbnail, target_width, target_height)?)))
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn delete_screenshot_library_item(app: AppHandle, path: String) -> Result<(), String> {
+    let state = app.state::<ScreenshotState>();
+    let _guard = state.library.lock();
+    let index = library_index();
+    crate::screenshot_library::Library::load(&index)?.remove(&index, Some(Path::new(&path)))?;
+    let _ = app.emit("screenshot:library-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn clear_screenshot_library(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<ScreenshotState>();
+    let _guard = state.library.lock();
+    let index = library_index();
+    crate::screenshot_library::Library::load(&index)?.remove(&index, None)?;
+    let _ = app.emit("screenshot:library-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_library_image(app: AppHandle, path: String, action: String, rotation: Option<u32>, flip_x: Option<bool>, flip_y: Option<bool>) -> Result<(), String> {
+    let image = tauri::async_runtime::spawn_blocking({ let app = app.clone(); move || {
+        let (pixels, width, height) = decode_png(&managed_image(&app, &path)?)?;
+        Ok::<_, String>(transform_pixels(&pixels, width, height, rotation.unwrap_or(0) % 4, flip_x.unwrap_or(false), flip_y.unwrap_or(false)))
+    } }).await.map_err(|error| error.to_string())??;
+    if action == "pin" { return open_pin(&app, image.0, image.1, image.2, 120, 120); }
+    if action == "copy" { return copy_to_clipboard(&app, &image.0, image.1, image.2); }
+    if action == "save" { return save_image(&app, &image.0, image.1, image.2).map(|_| ()); }
+    if action != "edit" { return Err("未知的图片操作".to_string()); }
+    begin_image_edit(&app, image.0, image.1, image.2)
+}
+
+fn transform_pixels(pixels: &[u8], width: u32, height: u32, rotation: u32, flip_x: bool, flip_y: bool) -> (Vec<u8>, u32, u32) {
+    let (target_width, target_height) = if rotation % 2 == 1 { (height, width) } else { (width, height) };
+    let mut output = vec![0; pixels.len()];
+    for row in 0..height {
+        for column in 0..width {
+            let horizontal = if flip_x { width - column - 1 } else { column };
+            let vertical = if flip_y { height - row - 1 } else { row };
+            let (left, top) = match rotation % 4 { 1 => (height - vertical - 1, horizontal), 2 => (width - horizontal - 1, height - vertical - 1), 3 => (vertical, width - horizontal - 1), _ => (horizontal, vertical) };
+            let source = (row as usize * width as usize + column as usize) * 4;
+            let target = (top as usize * target_width as usize + left as usize) * 4;
+            output[target..target + 4].copy_from_slice(&pixels[source..source + 4]);
+        }
+    }
+    (output, target_width, target_height)
+}
+
+fn begin_image_edit(app: &AppHandle, pixels: Vec<u8>, width: u32, height: u32) -> Result<(), String> {
+    validate_rgba(pixels.len(), width, height)?;
+    let state = app.state::<ScreenshotState>();
+    if crate::region::is_active(app) || state.busy.swap(true, Ordering::SeqCst) { return Err("请先结束当前截图".to_string()); }
+    let result = (|| {
+        let monitor = app.primary_monitor().map_err(|error| error.to_string())?.ok_or("找不到显示器")?;
+        let monitor_scale = monitor.scale_factor();
+        let available_width = (monitor.size().width as f64 / monitor_scale - 80.0).max(320.0);
+        let available_height = (monitor.size().height as f64 / monitor_scale - 100.0).max(240.0);
+        let scale = (width as f64 / (available_width - 64.0)).max(height as f64 / (available_height - 144.0).max(100.0)).max(monitor_scale);
+        let view_width = (width as f64 / scale + 64.0).max(980.0_f64.min(available_width));
+        let view_height = (height as f64 / scale + 144.0).max(280.0).min(available_height);
+        let view = Rect { x: monitor.position().x + ((monitor.size().width as f64 - view_width * monitor_scale) / 2.0) as i32,
+            y: monitor.position().y + ((monitor.size().height as f64 - view_height * monitor_scale) / 2.0) as i32,
+            width: (view_width * monitor_scale).round() as u32, height: (view_height * monitor_scale).round() as u32 };
+        let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        let rect = Rect { x: 0, y: 0, width, height };
+        let info = SessionInfo { id, width, height, monitors: vec![rect], windows: vec![], initial: Some(rect), scale_factor: Some(scale) };
+        let overlay = app.get_webview_window(OVERLAY_LABEL).ok_or("找不到截图编辑窗口")?;
+        *state.session.lock() = Some(Session { info: info.clone(), origin: (view.x, view.y), rgba: pixels, shown: false, finishing: false, edit_view: Some(view) });
+        selection::set_capture_active(true);
+        place_window(&overlay, (view.x, view.y), view.width, view.height);
+        app.emit_to(OVERLAY_LABEL, "screenshot:start", info).map_err(|error| error.to_string())?;
+        arm_ready_timeout(app, id);
+        Ok(())
+    })();
+    if result.is_err() { end_session(app, None); }
+    result
+}
+
+#[tauri::command]
+pub fn edit_pin(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let (pixels, width, height) = pin_pixels(&app.state::<ScreenshotState>(), window.label())?;
+    begin_image_edit(&app, pixels, width, height)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qr_decodes_original_pixels_and_multiple_codes() {
+        let code = qrcodegen::QrCode::encode_text("https://example.org/", qrcodegen::QrCodeEcc::Medium).unwrap();
+        let side = (code.size() as usize + 8) * 5;
+        let mut pixels = vec![255; side * side * 2];
+        for copy in 0..2 {
+            for row in 0..code.size() {
+                for column in 0..code.size() {
+                    if !code.get_module(column, row) { continue; }
+                    for vertical in 0..5 { for horizontal in 0..5 {
+                        let left = copy * side + (column as usize + 4) * 5 + horizontal;
+                        let top = (row as usize + 4) * 5 + vertical;
+                        pixels[top * side * 2 + left] = 0;
+                    } }
+                }
+            }
+        }
+        let result = decode_qr(side * 2, side, &pixels);
+        assert_eq!(result.len(), 2);
+        assert!(result.iter().all(|code| code.content == "https://example.org/" && code.width > 50));
+        assert!(decode_qr(20, 20, &[255; 400]).is_empty());
+    }
+
+    #[test]
+    fn image_preview_transform_is_applied_to_exported_pixels() {
+        let pixels: Vec<u8> = (1..=6).flat_map(|value| [value, 0, 0, 255]).collect();
+        let (rotated, width, height) = transform_pixels(&pixels, 2, 3, 1, false, false);
+        assert_eq!((width, height), (3, 2));
+        assert_eq!(rotated.chunks_exact(4).map(|pixel| pixel[0]).collect::<Vec<_>>(), vec![5, 3, 1, 6, 4, 2]);
+        assert_eq!(transform_pixels(&rotated, width, height, 3, false, false).0, pixels);
+        let (flipped, _, _) = transform_pixels(&pixels, 2, 3, 0, true, false);
+        assert_eq!(flipped.chunks_exact(4).map(|pixel| pixel[0]).collect::<Vec<_>>(), vec![2, 1, 4, 3, 6, 5]);
+    }
 
     #[test]
     fn rgba_payload_must_match_dimensions() {

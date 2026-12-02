@@ -1,7 +1,9 @@
 import { createServer } from "vite";
 import { fileURLToPath } from "node:url";
+import { readFile } from "node:fs/promises";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 const previewModule = `
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
@@ -66,6 +68,12 @@ const finishShot = async (pixels, headers) => {
   shot = null;
   if (action === "pin") { pin = { width, height, rgba: pixels.slice().buffer }; pinSize = null; location.hash = "/pin"; return null; }
   if (action === "save") return savedShotPath();
+  if (action === "explain" || action === "translate") {
+    const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
+    canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0);
+    actionContext = { action, text: "截图", image: canvas.toDataURL("image/png"), targetLang: settings.translateTargetLang, reasoningEffort: "none", pinned: false };
+    location.hash = "/action"; return null;
+  }
   try {
     const canvas = document.createElement("canvas");
     canvas.width = width; canvas.height = height;
@@ -97,7 +105,7 @@ mockIPC(async (command, payload = {}) => {
     case "get_settings": return structuredClone(settings);
     case "action_window_ready": return structuredClone(actionContext);
     case "get_startup_warning": return null;
-    case "plugin:app|version": return "0.2.6";
+    case "plugin:app|version": return ${JSON.stringify(version)};
     case "save_app_settings":
       if (payload.newSettings.quickAskShortcut === payload.newSettings.selectionShortcut) throw new Error("取词快捷键不能与快捷问答快捷键相同");
       if (payload.newSettings.screenshotShortcut && [payload.newSettings.quickAskShortcut, payload.newSettings.selectionShortcut].some((value) => value.trim().toLowerCase() === payload.newSettings.screenshotShortcut.toLowerCase())) throw new Error("截图快捷键不能与快捷问答或取词快捷键相同");
@@ -127,6 +135,16 @@ mockIPC(async (command, payload = {}) => {
     case "get_screenshot_session": return location.hash === "#/screenshot" ? structuredClone(ensureShot()) : null;
     case "get_screenshot_image": if (!shot || shot.id !== payload.id) throw new Error("截图已结束"); return renderBackdrop(shot.width, shot.height);
     case "screenshot_ready": return;
+    case "detect_screenshot_qr": return [];
+    case "get_qr_result": return [{ content: "这是预览用的二维码文本", x: 0, y: 0, width: 100, height: 100 }];
+    case "open_qr_result": location.hash = "/qrcode"; return;
+    case "start_screenshot": shot = null; location.hash = "/screenshot"; if (payload.kind !== "screenshot") throw new Error("长截图和设备壳需在桌面版验证"); return;
+    case "open_screenshot_library": location.hash = "/screenshots"; return;
+    case "list_screenshot_library": return [];
+    case "clear_screenshot_library": return;
+    case "choose_screenshot_folder": return defaultShotDir;
+    case "set_translate_target": settings.translateTargetLang = payload.language; return;
+    case "edit_pin": location.hash = "/screenshot"; return;
     case "cancel_screenshot": if (shot && shot.id === payload.id) shot = null; return;
     case "get_pin_info": { const value = await ensurePin(); fit(); return { width: value.width, height: value.height }; }
     case "get_pin_image": return (await ensurePin()).rgba.slice(0);

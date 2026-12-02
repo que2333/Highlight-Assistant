@@ -70,6 +70,11 @@ export interface AppSettings {
   screenshotAutoSave: boolean;
   screenshotRetentionDays: number;
   screenshotProviderId: string;
+  screenshotManualSaveDir: string;
+  screenshotSaveChoosePath: boolean;
+  screenshotToolShortcuts: Record<string, string>;
+  screenshotColorFormat: "hex" | "rgb";
+  screenshotQrAutoOpen: boolean;
 }
 
 export interface ScreenRect {
@@ -85,9 +90,14 @@ export interface ScreenshotSession {
   height: number;
   monitors: ScreenRect[];
   windows: ScreenRect[];
+  initial?: ScreenRect | null;
+  scaleFactor?: number | null;
 }
 
 export type ScreenshotAction = "copy" | "save" | "pin" | "explain" | "translate";
+
+export interface ScreenshotQrCode extends ScreenRect { content: string }
+export interface ScreenshotLibraryItem { path: string; created: number }
 
 /** Long-screenshot overlay session; all rects are overlay physical pixels. */
 export interface CaptureSession {
@@ -211,6 +221,16 @@ export const api = {
   getScreenshotImage: (id: number) => invoke<ArrayBuffer>("get_screenshot_image", { id }),
   screenshotReady: (id: number) => invoke<void>("screenshot_ready", { id }),
   cancelScreenshot: (id: number) => invoke<void>("cancel_screenshot", { id }),
+  detectScreenshotQr: (id: number, rect: ScreenRect) => invoke<ScreenshotQrCode[]>("detect_screenshot_qr", { id, rect }),
+  openQrResult: (codes: ScreenshotQrCode[]) => invoke<void>("open_qr_result", { codes }),
+  getQrResult: () => invoke<ScreenshotQrCode[]>("get_qr_result"),
+  startScreenshot: (kind: "screenshot" | "scroll" | "wrap") => invoke<void>("start_screenshot", { kind }),
+  openScreenshotLibrary: () => invoke<void>("open_screenshot_library"),
+  listScreenshotLibrary: () => invoke<ScreenshotLibraryItem[]>("list_screenshot_library"),
+  getScreenshotThumbnail: (path: string, full = false) => invoke<string>("get_screenshot_thumbnail", { path, full }),
+  deleteScreenshotLibraryItem: (path: string) => invoke<void>("delete_screenshot_library_item", { path }),
+  clearScreenshotLibrary: () => invoke<void>("clear_screenshot_library"),
+  openLibraryImage: (path: string, action: "pin" | "edit" | "copy" | "save", rotation = 0, flipX = false, flipY = false) => invoke<void>("open_library_image", { path, action, rotation, flipX, flipY }),
   finishScreenshot: (id: number, action: ScreenshotAction, rect: ScreenRect, pixels: Uint8Array) =>
     invoke<string | null>("finish_screenshot", pixels, {
       headers: {
@@ -225,12 +245,13 @@ export const api = {
   getPinInfo: () => invoke<{ width: number; height: number }>("get_pin_info"),
   getPinImage: () => invoke<ArrayBuffer>("get_pin_image"),
   pinReady: () => invoke<void>("pin_ready"),
+  editPin: () => invoke<void>("edit_pin"),
   copyPin: () => invoke<void>("copy_pin"),
   savePin: () => invoke<string>("save_pin"),
   getScreenshotDefaultDir: () => invoke<string>("get_screenshot_default_dir"),
-  openScreenshotFolder: () => invoke<void>("open_screenshot_folder"),
+  openScreenshotFolder: (manual = false) => invoke<void>("open_screenshot_folder", { manual }),
   setTranslateTarget: (language: string) => invoke<void>("set_translate_target", { language }),
-  chooseScreenshotFolder: () => invoke<string | null>("choose_screenshot_folder"),
+  chooseScreenshotFolder: (manual = false) => invoke<string | null>("choose_screenshot_folder", { manual }),
   screenshotHandoff: (id: number, target: "scroll" | "wrap", rect: ScreenRect | null) =>
     invoke<void>("screenshot_handoff", { id, target, rect }),
   getCaptureSession: () => invoke<CaptureSession | null>("get_capture_session"),

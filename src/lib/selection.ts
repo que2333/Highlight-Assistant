@@ -41,6 +41,7 @@ export function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
     translateProviderId: "", searchUrl: "https://www.bing.com/search?q={{text}}",
     screenshotShortcut: "Alt+Z", scrollScreenshotShortcut: "Alt+C", screenshotHideWindows: true, screenshotSaveDir: "",
     screenshotAutoSave: true, screenshotRetentionDays: 0, screenshotProviderId: "",
+    screenshotManualSaveDir: "", screenshotSaveChoosePath: true, screenshotToolShortcuts: {}, screenshotColorFormat: "hex", screenshotQrAutoOpen: true,
     ...settings,
   } as AppSettings;
 }

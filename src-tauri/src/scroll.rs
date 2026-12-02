@@ -340,8 +340,8 @@ impl Worker {
                         unchanged += 1;
                         if unchanged >= 3 {
                             unchanged = 0;
-                            self.paused.store(true, Ordering::SeqCst);
-                            self.emit_state(true, "bottom");
+                            self.emit_state(false, "waiting");
+                            self.sleep(250);
                         }
                     }
                 }

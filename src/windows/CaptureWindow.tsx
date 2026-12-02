@@ -37,6 +37,7 @@ export function CaptureWindow() {
   const previewRef = useRef<HTMLDivElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<Drag | null>(null);
+  const barDrag = useRef<{ start: Point; origin: Point } | null>(null);
   const loadingRef = useRef(0);
   const fetchingRef = useRef(false);
   const pendingRef = useRef(false);
@@ -51,15 +52,17 @@ export function CaptureWindow() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [total, setTotal] = useState({ width: 0, height: 0 });
   const [barSize, setBarSize] = useState({ width: 240, height: 44 });
+  const [barPoint, setBarPoint] = useState<Point | null>(null);
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
 
   const reset = useCallback(() => {
     dragRef.current = null;
+    barDrag.current = null;
     loadingRef.current = 0;
     fetchingRef.current = false;
     pendingRef.current = false;
     setSession(null); setPhase("select"); setSelection(null); setHover(null); setDragging(false);
-    setPaused(false); setStarted(false); setPreview(null); setTotal({ width: 0, height: 0 }); setNotice(null);
+    setPaused(false); setStarted(false); setPreview(null); setTotal({ width: 0, height: 0 }); setNotice(null); setBarPoint(null);
   }, []);
 
   const start = useCallback(async (info: CaptureSession) => {
@@ -70,7 +73,7 @@ export function CaptureWindow() {
       setSession(info);
       setSelection(info.initial);
       setPhase(info.initial ? "adjust" : "select");
-      setHover(null); setPaused(false); setStarted(false); setPreview(null); setTotal({ width: 0, height: 0 }); setNotice(null);
+      setHover(null); setPaused(false); setStarted(false); setPreview(null); setTotal({ width: 0, height: 0 }); setNotice(null); setBarPoint(null);
     });
     try {
       await api.captureReady(info.id);
@@ -184,6 +187,7 @@ export function CaptureWindow() {
 
   const togglePause = useCallback(() => {
     if (!session || phase !== "running") return;
+    if (barDrag.current) { void api.setCapturePassthrough(session.id, false, []).catch(() => undefined); return; }
     const next = !paused;
     void api.setScrollPaused(session.id, next).then(() => setPaused(next)).catch((error) => showNotice(String(error), true));
   }, [session, phase, paused, showNotice]);
@@ -302,7 +306,7 @@ export function CaptureWindow() {
   const shown = selection && (phase !== "select" || dragging) ? toCss(selection) : null;
   const hoverCss = !shown && hover ? toCss(hover) : null;
   const showBar = shown && phase !== "select" && !dragging;
-  const barPosition = shown ? placeToolbar(shown, barSize, bounds, 10) : null;
+  const barPosition = barPoint ? { left: barPoint.x, top: barPoint.y } : shown ? placeToolbar(shown, barSize, bounds, 10) : null;
   const previewWidth = shown ? clamp(Math.min(PREVIEW_MAX_WIDTH, shown.width), PREVIEW_MIN_WIDTH, PREVIEW_MAX_WIDTH) : PREVIEW_MIN_WIDTH;
   const previewHeight = preview ? Math.min(PREVIEW_MAX_HEIGHT, (preview.height / preview.width) * previewWidth) : 0;
   const previewPosition = shown && preview ? placePreview(shown, { width: previewWidth, height: previewHeight + 24 }, bounds) : null;
@@ -333,7 +337,10 @@ export function CaptureWindow() {
       {runningTip && <span className="cap-tip cap-running-tip" data-inside={shown.y < 40}>{runningTip}</span>}
     </div>}
     {showBar && barPosition && <div ref={barRef} className="cap-bar" role="toolbar" aria-label="长截图操作" style={{ left: barPosition.left, top: barPosition.top }}
-      onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()}>
+      onPointerDown={event => { event.stopPropagation(); if (event.button !== 0 || (event.target as HTMLElement).closest("button")) return; barDrag.current = { start: { x: event.clientX, y: event.clientY }, origin: { x: barPosition.left, y: barPosition.top } }; event.currentTarget.setPointerCapture(event.pointerId); setBarPoint({ x: barPosition.left, y: barPosition.top }); }}
+      onPointerMove={event => { event.stopPropagation(); const drag = barDrag.current; if (drag) setBarPoint({ x: clamp(drag.origin.x + event.clientX - drag.start.x, bounds.x + 4, Math.max(bounds.x + 4, bounds.x + bounds.width - barSize.width - 4)), y: clamp(drag.origin.y + event.clientY - drag.start.y, bounds.y + 4, Math.max(bounds.y + 4, bounds.y + bounds.height - barSize.height - 4)) }); }}
+      onPointerUp={event => { event.stopPropagation(); if (!barDrag.current) return; barDrag.current = null; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); setBarPoint(point => point ? { ...point } : point); }}
+      onPointerCancel={() => { barDrag.current = null; setBarPoint(point => point ? { ...point } : point); }} onContextMenu={event => event.stopPropagation()}>
       {phase === "saving"
         ? <span className="cap-saving"><LoaderCircle size={18} className="cap-spin" />正在生成长截图…</span>
         : <>

@@ -8,6 +8,8 @@ import { PinWindow } from "./windows/PinWindow";
 import { CaptureWindow } from "./windows/CaptureWindow";
 import { ChooseWrapWindow } from "./windows/ChooseWrapWindow";
 import { MobileWrapWindow } from "./windows/MobileWrapWindow";
+import { QrResultWindow } from "./windows/QrResultWindow";
+import { ScreenshotLibraryWindow } from "./windows/ScreenshotLibraryWindow";
 
 function getRoute(): string {
   return window.location.hash.replace(/^#/, "") || "/settings";
@@ -23,6 +25,10 @@ export function App() {
   }, []);
 
   switch (route) {
+    case "/screenshots":
+      return <ScreenshotLibraryWindow />;
+    case "/qrcode":
+      return <QrResultWindow />;
     case "/toolbar":
       return <ToolbarWindow />;
     case "/action":

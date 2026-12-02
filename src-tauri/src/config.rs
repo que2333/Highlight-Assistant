@@ -147,7 +147,19 @@ pub struct AppSettings {
     pub screenshot_retention_days: u32,
     #[serde(default)]
     pub screenshot_provider_id: String,
+    #[serde(default)]
+    pub screenshot_manual_save_dir: String,
+    #[serde(default = "default_true")]
+    pub screenshot_save_choose_path: bool,
+    #[serde(default)]
+    pub screenshot_tool_shortcuts: std::collections::HashMap<String, String>,
+    #[serde(default = "default_color_format")]
+    pub screenshot_color_format: String,
+    #[serde(default = "default_true")]
+    pub screenshot_qr_auto_open: bool,
 }
+
+fn default_color_format() -> String { "hex".to_string() }
 
 impl AppSettings {
     pub fn quick_ask_is_pinned(&self) -> bool {
@@ -225,6 +237,8 @@ impl AppSettings {
         self.screenshot_shortcut = self.screenshot_shortcut.trim().to_string();
         self.scroll_screenshot_shortcut = self.scroll_screenshot_shortcut.trim().to_string();
         self.screenshot_save_dir = self.screenshot_save_dir.trim().to_string();
+        self.screenshot_manual_save_dir = self.screenshot_manual_save_dir.trim().to_string();
+        if !["hex", "rgb"].contains(&self.screenshot_color_format.as_str()) { self.screenshot_color_format = default_color_format(); }
         if ![0, 7, 15, 30].contains(&self.screenshot_retention_days) { self.screenshot_retention_days = 0; }
         if !self.providers.iter().any(|provider| provider.id == self.screenshot_provider_id) { self.screenshot_provider_id.clear(); }
     }
@@ -282,6 +296,11 @@ impl Default for AppSettings {
             screenshot_auto_save: true,
             screenshot_retention_days: 0,
             screenshot_provider_id: String::new(),
+            screenshot_manual_save_dir: String::new(),
+            screenshot_save_choose_path: true,
+            screenshot_tool_shortcuts: std::collections::HashMap::new(),
+            screenshot_color_format: default_color_format(),
+            screenshot_qr_auto_open: true,
         }
     }
 }
@@ -381,6 +400,10 @@ mod tests {
         assert!(settings.screenshot_auto_save);
         assert_eq!(settings.screenshot_retention_days, 0);
         assert!(settings.screenshot_provider_id.is_empty());
+        assert!(settings.screenshot_manual_save_dir.is_empty());
+        assert!(settings.screenshot_save_choose_path && settings.screenshot_qr_auto_open);
+        assert!(settings.screenshot_tool_shortcuts.is_empty());
+        assert_eq!(settings.screenshot_color_format, "hex");
         let restored: AppSettings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(restored.selection_actions, settings.selection_actions);
     }
@@ -394,6 +417,11 @@ mod tests {
         settings.screenshot_save_dir = "  D:\\截图  ".into();
         settings.screenshot_auto_save = false;
         settings.screenshot_retention_days = 15;
+        settings.screenshot_manual_save_dir = "  E:\\导出  ".into();
+        settings.screenshot_save_choose_path = false;
+        settings.screenshot_qr_auto_open = false;
+        settings.screenshot_color_format = "rgb".into();
+        settings.screenshot_tool_shortcuts.insert("rect".into(), "KeyB".into());
         settings.normalize_providers();
         let restored: AppSettings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(restored.screenshot_shortcut, "Ctrl+Alt+A");
@@ -402,6 +430,10 @@ mod tests {
         assert_eq!(restored.screenshot_save_dir, "D:\\截图");
         assert!(!restored.screenshot_auto_save);
         assert_eq!(restored.screenshot_retention_days, 15);
+        assert_eq!(restored.screenshot_manual_save_dir, "E:\\导出");
+        assert!(!restored.screenshot_save_choose_path && !restored.screenshot_qr_auto_open);
+        assert_eq!(restored.screenshot_color_format, "rgb");
+        assert_eq!(restored.screenshot_tool_shortcuts.get("rect").map(String::as_str), Some("KeyB"));
         assert_eq!(AppSettings::default().screenshot_shortcut, DEFAULT_SCREENSHOT_SHORTCUT);
     }
 
