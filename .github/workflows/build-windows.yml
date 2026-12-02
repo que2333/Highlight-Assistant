@@ -2,6 +2,11 @@ name: Build Windows exe
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "同时发布正式版本、更新说明和下载文件"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,6 +25,10 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      - run: npm run test:settings
+      - run: npm run test:screenshot
+      - run: npm run test:release
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - name: Build release executable and NSIS installer
         run: npm run tauri:build -- --bundles nsis --config src-tauri/tauri.windows-build.conf.json
       - name: Upload executable and installer
@@ -30,3 +39,22 @@ jobs:
           path: |
             src-tauri/target/release/划词助手.exe
             src-tauri/target/release/bundle/nsis/*-setup.exe
+
+  publish:
+    if: ${{ inputs.publish_release }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Highlight-Assistant-Windows-release
+          path: release-files
+      - name: Publish release notes and verified build files
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { publishRelease } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/publish-release.mjs`);
+            await publishRelease({ github, context, core, directory: "release-files" });

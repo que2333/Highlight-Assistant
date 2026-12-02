@@ -155,6 +155,19 @@ export interface AiErrorPayload {
   error: string;
 }
 
+export interface UpdateInfo {
+  currentVersion: string;
+  release: {
+    version: string;
+    name: string;
+    notes: string;
+    publishedAt: string | null;
+    pageUrl: string;
+    status: "updateAvailable" | "upToDate" | "ahead";
+    download: { name: string; url: string; size: number } | null;
+  } | null;
+}
+
 export function createRequestId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -164,6 +177,7 @@ export function createRequestId(): string {
 
 export const api = {
   getPlatform: () => invoke<string>("get_platform"),
+  checkForUpdates: () => invoke<UpdateInfo>("check_for_updates"),
   getSettings: () => invoke<AppSettings>("get_settings"),
   actionWindowReady: () => invoke<ActionOpenPayload | null>("action_window_ready"),
   getStartupWarning: () => invoke<string | null>("get_startup_warning"),

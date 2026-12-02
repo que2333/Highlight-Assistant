@@ -105,6 +105,13 @@ mockIPC(async (command, payload = {}) => {
     case "get_settings": return structuredClone(settings);
     case "action_window_ready": return structuredClone(actionContext);
     case "get_startup_warning": return null;
+    case "check_for_updates": {
+      const mode = new URLSearchParams(location.search).get("updatePreview") ?? "new";
+      if (mode === "error") throw new Error("暂时无法连接 GitHub，请检查网络后重试，或前往发布页面下载。");
+      if (mode === "empty") return { currentVersion: ${JSON.stringify(version)}, release: null };
+      const latest = mode === "new" ? "0.5.0" : ${JSON.stringify(version)};
+      return { currentVersion: ${JSON.stringify(version)}, release: { version: latest, name: "划词助手 v" + latest, notes: "新增版本检查、更新说明和安装包下载入口。\\n\\n此内容为界面演示，未访问真实发布服务。", publishedAt: "2026-12-02T08:00:00Z", pageUrl: "https://github.com/que2333/Highlight-Assistant/releases", status: mode === "new" ? "updateAvailable" : "upToDate", download: mode === "no-installer" ? null : { name: "划词助手_" + latest + "_x64-setup.exe", url: "https://github.com/que2333/Highlight-Assistant/releases", size: 5600000 } } };
+    }
     case "plugin:app|version": return ${JSON.stringify(version)};
     case "save_app_settings": {
       const next = payload.newSettings;

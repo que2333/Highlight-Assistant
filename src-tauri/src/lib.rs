@@ -9,6 +9,7 @@ mod scroll;
 mod shortcuts;
 mod selection;
 mod wrap;
+mod updates;
 
 use ai::{AiManager, ChatMessage};
 use action_windows::{ActionOpenPayload, ActionWindows};
@@ -998,6 +999,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_platform,
+            updates::check_for_updates,
             get_settings,
             action_window_ready,
             get_startup_warning,

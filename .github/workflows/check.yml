@@ -30,6 +30,7 @@ jobs:
       - run: npm ci
       - run: npm run test:screenshot
       - run: npm run test:settings
+      - run: npm run test:release
       - run: npm run build
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - if: runner.os == 'Windows'

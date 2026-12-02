@@ -11,8 +11,9 @@ import { ReasoningControl } from "../components/ReasoningControl";
 import { ScreenshotSettings } from "../components/ScreenshotSettings";
 import { StatusToast } from "../components/StatusToast";
 import { SettingsQueue } from "../lib/settingsQueue";
+import { UpdateDialog } from "../components/UpdateDialog";
 
-type Dialog = "providers" | "filter" | "action" | "search" | "reset" | "quick-shortcut" | "selection-shortcut" | "screenshot-shortcut" | "scroll-shortcut" | "models" | null;
+type Dialog = "providers" | "filter" | "action" | "search" | "reset" | "quick-shortcut" | "selection-shortcut" | "screenshot-shortcut" | "scroll-shortcut" | "models" | "updates" | null;
 const SHORTCUT_DIALOGS = {
   "quick-shortcut": { title: "快捷问答快捷键", key: "quickAskShortcut" },
   "selection-shortcut": { title: "取词快捷键", key: "selectionShortcut" },
@@ -57,7 +58,7 @@ export function SettingsWindow() {
   }, []);
 
   const checkUpdate = useCallback(() => {
-    void api.openExternal("https://github.com/que2333/Highlight-Assistant/releases").catch((error) => setStatus({ text: String(error), error: true }));
+    setDialog("updates");
   }, []);
 
   useEffect(() => {
@@ -154,11 +155,12 @@ export function SettingsWindow() {
       <SettingRow title="快捷问答" description="使用全局快捷键打开独立的 AI 对话窗口。"><button className="cs-button cs-mono" onClick={() => setDialog("quick-shortcut")}>{settings.quickAskShortcut}</button></SettingRow>
       <SettingRow title="开机启动"><Switch label="开机启动" checked={settings.launchAtLogin} onChange={(value) => void commit({ launchAtLogin: value })} /></SettingRow>
       <SettingRow title="模型服务"><button className="cs-button" onClick={() => setDialog("providers")}>管理供应商<ChevronRight size={14} /></button></SettingRow>
-      <SettingRow title="版本"><span className="cs-field-hint">v{version}</span><button className="cs-button" onClick={checkUpdate}>查看发布版本</button></SettingRow>
+      <SettingRow title="版本"><span className="cs-field-hint">v{version}</span><button className="cs-button" onClick={checkUpdate}>检查更新</button></SettingRow>
     </SettingGroup>
     <footer className="settings-footnote"><span>划词助手</span><span>设置自动保存</span></footer>
   </div>
   <StatusToast status={status} onClose={() => setStatus(null)} />
+  {dialog === "updates" && <UpdateDialog currentVersion={version} onClose={() => setDialog(null)} />}
   {dialog === "providers" && <ProviderDialog settings={settings} onSave={commit} onClose={() => setDialog(null)} />}
   {dialog === "filter" && settings.selectionFilterMode !== "off" && <FilterDialog mode={settings.selectionFilterMode} values={settings[settings.selectionFilterMode]} onSave={(values) => commit({ [settings.selectionFilterMode]: values })} onClose={() => setDialog(null)} />}
   {dialog === "action" && <ActionDialog action={editingAction} settings={settings} onClose={() => setDialog(null)} onSave={(action) => commit({ customActions: [...settings.customActions.filter((item) => item.id !== action.id), action], selectionActionOrder: settings.selectionActionOrder.includes(action.id) ? settings.selectionActionOrder : [...settings.selectionActionOrder, action.id] })} />}
