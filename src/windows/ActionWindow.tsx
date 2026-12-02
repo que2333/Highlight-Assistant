@@ -30,12 +30,11 @@ export function ActionWindow() {
   const [footerVisible, setFooterVisible] = useState(true);
   const [session, setSession] = useState("");
   const request = useRef("");
-  const imageResults = useRef(new Map<string, Turn>()), resultKey = useRef("");
   const scrollRef = useRef<HTMLDivElement>(null);
   const autoScroll = useRef(true);
   const footerTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const startRun = useCallback(async (nextAction: string, text: string, lang: string, nextEffort: ReasoningEffort, useCache = false) => {
+  const startRun = useCallback(async (nextAction: string, text: string, lang: string, nextEffort: ReasoningEffort) => {
     if (!text) return;
     const previous = request.current;
     const requestId = createRequestId(); request.current = requestId;
@@ -43,11 +42,6 @@ export function ActionWindow() {
     autoScroll.current = true;
     setAction(nextAction); setSource(text); setTargetLang(lang); setEffort(nextEffort);
     setError(""); setCopied(false); setStreaming(true);
-    const config = settingsRef.current, provider = config?.providers.find(item => item.id === (config.screenshotProviderId || config.activeProviderId));
-    const key = JSON.stringify([nextAction, lang, nextEffort, provider?.id, provider?.baseUrl, provider?.model]);
-    resultKey.current = key;
-    const cached = useCache ? imageResults.current.get(key) : undefined;
-    if (cached) { setTurns([{ ...cached, id: requestId }]); setStreaming(false); return; }
     setTurns([{ id: requestId, role: "assistant", content: "", reasoning: "" }]);
     try { await api.runSelectionAi(requestId, nextAction, text, lang, nextEffort, []); }
     catch (reason) { if (request.current === requestId) { setError(String(reason)); setStreaming(false); } }
@@ -77,7 +71,7 @@ export function ActionWindow() {
         if (payload.requestId !== request.current) return;
         setTurns((current) => current.map((turn) => turn.id === payload.requestId ? { ...turn, content: turn.content + payload.delta, reasoning: (turn.reasoning ?? "") + payload.reasoningDelta } : turn));
       }),
-      listen<AiDonePayload>("ai:done", ({ payload }) => { if (payload.requestId === request.current) { setStreaming(false); const key = resultKey.current; setTurns(current => { const result = current.find(turn => turn.id === payload.requestId); if (!payload.aborted && result?.content) imageResults.current.set(key, result); return current; }); } }),
+      listen<AiDonePayload>("ai:done", ({ payload }) => { if (payload.requestId === request.current) setStreaming(false); }),
       listen<AiErrorPayload>("ai:error", ({ payload }) => { if (payload.requestId === request.current) { setStreaming(false); setError(payload.error); } }),
     ];
     void Promise.all([Promise.all(listeners), api.getSettings()]).then(async ([, value]) => {
@@ -112,7 +106,7 @@ export function ActionWindow() {
   const Icon = selectionAction?.icon ?? Sparkles;
   const revealFooter = () => { setFooterVisible(true); if (footerTimer.current) clearTimeout(footerTimer.current); footerTimer.current = setTimeout(() => setFooterVisible(false), 3000); };
   if (image) return <ScreenshotResultFrame title={action === "translate" ? "翻译" : "解释"} onClose={close} scrollRef={scrollRef} onScroll={() => { const element = scrollRef.current; if (element) autoScroll.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32; }}>
-    {action === "translate" && <div className="xw-translation-controls"><button disabled>自动识别</button><ArrowRight size={20} /><select aria-label="翻译目标语言" value={targetLang} onChange={event => { const language = event.target.value; void api.setTranslateTarget(language).catch(reason => setError(String(reason))); void startRun(action, source, language, effort, true); }}>{IMAGE_LANGUAGES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>}
+    {action === "translate" && <div className="xw-translation-controls"><button disabled>自动识别</button><ArrowRight size={20} /><select aria-label="翻译目标语言" value={targetLang} onChange={event => { const language = event.target.value; void api.setTranslateTarget(language).catch(reason => setError(String(reason))); void startRun(action, source, language, effort); }}>{IMAGE_LANGUAGES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>}
     <div className="xw-answer" aria-live="polite">{latest?.content ? <MarkdownView content={latest.content} streaming={streaming} /> : streaming ? <div className="xw-result-loading"><span /><span /><span /></div> : null}</div>
     {!streaming && latest?.content && <div className="xw-result-actions"><button onClick={() => void copy()}>{copied ? <Check size={14} /> : <Copy size={14} />}复制</button><button onClick={() => void startRun(action, source, targetLang, effort)}><RotateCw size={14} />重新生成</button></div>}
     {error && <div role="alert" className="cs-error"><p>{error}</p><div className="xw-result-actions"><button onClick={() => void startRun(action, source, targetLang, effort)}>重试</button><button onClick={() => void api.openSettings()}>打开设置</button></div></div>}

@@ -150,7 +150,7 @@ export function ScreenshotWindow() {
     if (highlight?.kind === "highlight") updateOptions({ ...optionsRef.current, highlightOpacity: highlight.opacity ?? .5, highlightBlur: (highlight.blur ?? 0) / dpr / 10 });
   }, [commitText, updateEditor, updateOptions, dpr]);
   const handoff = useCallback((target: "scroll" | "wrap") => {
-    if (!session || busyRef.current) return; busyRef.current = true; setBusy(true);
+    if (!session || session.initial || busyRef.current) return; busyRef.current = true; setBusy(true);
     void api.screenshotHandoff(session.id, target, target === "scroll" ? selection : null).then(reset).catch(error => { busyRef.current = false; setBusy(false); setToast({ text: String(error), error: true }); });
   }, [session, selection, reset]);
   const chooseTool = (next: Tool) => { commitText(); setSelectedId(null); setTool(next); setPopover(next !== "pipette"); setQrOverlay(false); if (next === "number") updateOptions({ ...optionsRef.current, numberValue: nextNumber.current }); };
@@ -350,7 +350,7 @@ export function ScreenshotWindow() {
       {TOOLS.map(item => button(item.id, item.name, item.icon, () => chooseTool(item.id), tool === item.id))}<span className="shot-divider" />
       {button("translate", "翻译", Languages, () => void finish("translate"))}{button("explain", "解释", FileQuestion, () => void finish("explain"))}
       {!!qrCodes.length && button("qrcode", "二维码", QrCode, () => void openQr(), qrOverlay)}
-      {button("scroll", "长截图", ScrollText, () => handoff("scroll"))}{button("wrap", "带壳截图", MonitorSmartphone, () => handoff("wrap"))}{button("pin", "贴图", Pin, () => void finish("pin"))}<span className="shot-divider" />
+      {!session.initial && <>{button("scroll", "长截图", ScrollText, () => handoff("scroll"))}{button("wrap", "带壳截图", MonitorSmartphone, () => handoff("wrap"))}</>}{button("pin", "贴图", Pin, () => void finish("pin"))}<span className="shot-divider" />
       {button("undo", "撤销", Undo2, undo, undefined, !editor.past.length && !text)}{button("save", "保存", Download, () => void finish("save"))}{button("cancel", "取消", X, cancel)}{button("copy", "复制", Check, () => void finish("copy"))}
     </div>}
     {showToolbar && toolbarPosition && popover && tool && tool !== "pipette" && <div ref={popoverRef} className="shot-popover" role="dialog" aria-label={`${TOOLS.find(item => item.id === tool)?.name}设置`} data-menu-up={panelAbove || panelTop + 240 > bounds.y + bounds.height} style={{ left: panelLeft, top: panelAbove ? Math.max(bounds.y + 4, toolbarPosition.top - popoverSize.height - 3) : panelTop, maxWidth: bounds.width - 8 }} onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onPointerEnter={() => setOverToolbar(true)} onPointerLeave={() => setOverToolbar(false)}>
