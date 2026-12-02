@@ -40,6 +40,7 @@ export function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
     windowOpacity: 100, selectionActionOrder: DEFAULT_ACTION_ORDER, customActions: [],
     translateProviderId: "", searchUrl: "https://www.bing.com/search?q={{text}}",
     screenshotShortcut: "Alt+Z", scrollScreenshotShortcut: "Alt+C", screenshotHideWindows: true, screenshotSaveDir: "",
+    screenshotAutoSave: true, screenshotRetentionDays: 0, screenshotProviderId: "",
     ...settings,
   } as AppSettings;
 }

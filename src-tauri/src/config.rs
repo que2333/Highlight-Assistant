@@ -141,6 +141,12 @@ pub struct AppSettings {
     pub screenshot_hide_windows: bool,
     #[serde(default)]
     pub screenshot_save_dir: String,
+    #[serde(default = "default_true")]
+    pub screenshot_auto_save: bool,
+    #[serde(default)]
+    pub screenshot_retention_days: u32,
+    #[serde(default)]
+    pub screenshot_provider_id: String,
 }
 
 impl AppSettings {
@@ -219,6 +225,8 @@ impl AppSettings {
         self.screenshot_shortcut = self.screenshot_shortcut.trim().to_string();
         self.scroll_screenshot_shortcut = self.scroll_screenshot_shortcut.trim().to_string();
         self.screenshot_save_dir = self.screenshot_save_dir.trim().to_string();
+        if ![0, 7, 15, 30].contains(&self.screenshot_retention_days) { self.screenshot_retention_days = 0; }
+        if !self.providers.iter().any(|provider| provider.id == self.screenshot_provider_id) { self.screenshot_provider_id.clear(); }
     }
 }
 
@@ -271,11 +279,16 @@ impl Default for AppSettings {
             scroll_screenshot_shortcut: default_scroll_screenshot_shortcut(),
             screenshot_hide_windows: true,
             screenshot_save_dir: String::new(),
+            screenshot_auto_save: true,
+            screenshot_retention_days: 0,
+            screenshot_provider_id: String::new(),
         }
     }
 }
 
 pub fn settings_path() -> PathBuf {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("HIGHLIGHT_ASSISTANT_DEV_CONFIG_DIR") { return PathBuf::from(dir).join("settings.json"); }
     let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
     base.join("LiteAsk").join("settings.json")
 }
@@ -365,6 +378,9 @@ mod tests {
         assert_eq!(settings.scroll_screenshot_shortcut, "Alt+C");
         assert!(settings.screenshot_hide_windows);
         assert!(settings.screenshot_save_dir.is_empty());
+        assert!(settings.screenshot_auto_save);
+        assert_eq!(settings.screenshot_retention_days, 0);
+        assert!(settings.screenshot_provider_id.is_empty());
         let restored: AppSettings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(restored.selection_actions, settings.selection_actions);
     }
@@ -376,12 +392,16 @@ mod tests {
         settings.scroll_screenshot_shortcut = " Ctrl+Alt+C ".into();
         settings.screenshot_hide_windows = false;
         settings.screenshot_save_dir = "  D:\\截图  ".into();
+        settings.screenshot_auto_save = false;
+        settings.screenshot_retention_days = 15;
         settings.normalize_providers();
         let restored: AppSettings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(restored.screenshot_shortcut, "Ctrl+Alt+A");
         assert_eq!(restored.scroll_screenshot_shortcut, "Ctrl+Alt+C");
         assert!(!restored.screenshot_hide_windows);
         assert_eq!(restored.screenshot_save_dir, "D:\\截图");
+        assert!(!restored.screenshot_auto_save);
+        assert_eq!(restored.screenshot_retention_days, 15);
         assert_eq!(AppSettings::default().screenshot_shortcut, DEFAULT_SCREENSHOT_SHORTCUT);
     }
 

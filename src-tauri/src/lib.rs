@@ -4,6 +4,7 @@ mod capture;
 mod config;
 mod region;
 mod screenshot;
+mod screenshot_library;
 mod scroll;
 mod selection;
 mod wrap;
@@ -182,6 +183,13 @@ fn save_app_settings(
     } else { None };
 
     *state.settings.lock() = new_settings.clone();
+
+    if new_settings.screenshot_retention_days != old_settings.screenshot_retention_days {
+        let handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(error) = screenshot::cleanup_library(&handle) { let _ = handle.emit("screenshot:cleanup-error", error); }
+        });
+    }
 
     let _ = app.emit("settings:updated", &new_settings);
     Ok(new_settings)
@@ -408,6 +416,19 @@ fn open_settings(app: AppHandle) {
 }
 
 #[tauri::command]
+fn set_translate_target(app: AppHandle, state: State<'_, AppState>, language: String) -> Result<(), String> {
+    if !["zh-CN", "en", "ja", "ko", "fr"].contains(&language.as_str()) { return Err("不支持的目标语言".to_string()); }
+    let mut settings = state.settings.lock();
+    let mut next = settings.clone();
+    next.translate_target_lang = language;
+    save_settings(&next)?;
+    *settings = next.clone();
+    drop(settings);
+    let _ = app.emit("settings:updated", next);
+    Ok(())
+}
+
+#[tauri::command]
 fn toggle_quick_ask_cmd(app: AppHandle) {
     toggle_quick_ask_window(&app, None);
 }
@@ -419,7 +440,6 @@ async fn trigger_selection_action(
     action: String,
     text: String,
 ) -> Result<(), String> {
-    let started = std::time::Instant::now();
     selection::hide_toolbar(&app);
 
     if action == "ask" || action == "quote" {
@@ -439,7 +459,13 @@ async fn trigger_selection_action(
         settings.explain_reasoning_effort.clone()
     };
 
-    let context = ActionOpenPayload { action, text, target_lang, reasoning_effort, pinned: settings.auto_pin };
+    let context = ActionOpenPayload { action, text, target_lang, reasoning_effort, pinned: settings.auto_pin, image: None };
+    open_action_context(&app, context)
+}
+
+pub(crate) fn open_action_context(app: &AppHandle, context: ActionOpenPayload) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    let settings = app.state::<AppState>().settings.lock().clone();
     let prepared_label = app.state::<AppState>().action_windows.lock().claim_prepared(context.clone());
     let prepared_window = prepared_label.and_then(|label| {
         let window = app.get_webview_window(&label);
@@ -599,9 +625,15 @@ fn run_selection_ai(
         }
     });
 
-    let mut messages = AiManager::build_selection_messages(&action, &text, &target_lang, &follow_ups);
-    let mut provider_id = if action == "translate" { settings.translate_provider_id.clone() } else { String::new() };
-    if let Some(custom) = settings.custom_actions.iter().find(|item| item.id == action) {
+    let image = state.action_windows.lock().context(window.label())?.image;
+    let mut messages = if image.is_some() {
+        AiManager::build_image_messages(&action, &target_lang)
+    } else {
+        AiManager::build_selection_messages(&action, &text, &target_lang, &follow_ups)
+    };
+    let mut provider_id = if image.is_some() { settings.screenshot_provider_id.clone() }
+        else if action == "translate" { settings.translate_provider_id.clone() } else { String::new() };
+    if let Some(custom) = settings.custom_actions.iter().find(|item| item.id == action).filter(|_| image.is_none()) {
         messages[1].content = if custom.prompt.contains("{{text}}") { custom.prompt.replace("{{text}}", &text) } else { format!("{}\n\n{}", custom.prompt, text) };
         provider_id = custom.provider_id.clone();
     }
@@ -621,6 +653,7 @@ fn run_selection_ai(
         settings,
         messages,
         effort,
+        image,
     );
     drop(action_windows);
     // Refill only after this window has started its request, outside the click path.
@@ -676,6 +709,7 @@ fn run_quick_ask_ai(
         settings,
         full_messages,
         effort,
+        None,
     );
 
     Ok(req_id)
@@ -903,6 +937,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             settings: Mutex::new(initial_settings.clone()),
             ai: AiManager::new(),
@@ -1036,6 +1071,7 @@ pub fn run() {
 
             prepare_action_window(&handle);
             prepare_screenshot_window(&handle);
+            screenshot::schedule_cleanup(&handle);
 
             Ok(())
         })
@@ -1064,6 +1100,7 @@ pub fn run() {
             toggle_quick_ask_cmd,
             trigger_selection_action,
             run_selection_ai,
+            set_translate_target,
             run_quick_ask_ai,
             cancel_ai,
             screenshot::get_screenshot_session,
@@ -1078,6 +1115,7 @@ pub fn run() {
             screenshot::save_pin,
             screenshot::get_screenshot_default_dir,
             screenshot::open_screenshot_folder,
+            screenshot::choose_screenshot_folder,
             screenshot::screenshot_handoff,
             region::get_capture_session,
             region::capture_ready,

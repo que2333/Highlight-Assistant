@@ -13,7 +13,9 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
+use base64::Engine;
 
 pub const OVERLAY_LABEL: &str = "screenshot";
 const PIN_PREFIX: &str = "pin-";
@@ -36,6 +38,7 @@ pub struct SessionInfo {
     pub height: u32,
     /// Monitor bounds in image pixels, relative to the captured virtual desktop.
     pub monitors: Vec<Rect>,
+    pub windows: Vec<Rect>,
 }
 
 struct Session {
@@ -68,6 +71,7 @@ pub struct ScreenshotState {
     session: Mutex<Option<Session>>,
     hidden: Mutex<Vec<String>>,
     pins: Mutex<HashMap<String, PinImage>>,
+    library: Mutex<()>,
 }
 
 pub fn is_active(app: &AppHandle) -> bool {
@@ -125,9 +129,14 @@ async fn begin(app: &AppHandle, delay_ms: u64) -> Result<(), String> {
             height: monitor.size().height,
         })
         .collect();
+    let windows = tauri::async_runtime::spawn_blocking(capture::window_rects)
+        .await.map_err(|error| error.to_string())?
+        .into_iter().map(|(x, y, width, height)| Rect {
+            x: x - image.x, y: y - image.y, width: width as u32, height: height as u32,
+        }).collect();
     let state = app.state::<ScreenshotState>();
     let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
-    let info = SessionInfo { id, width: image.width, height: image.height, monitors };
+    let info = SessionInfo { id, width: image.width, height: image.height, monitors, windows };
     let origin = (image.x, image.y);
     *state.session.lock() = Some(Session { info: info.clone(), origin, rgba: image.rgba, shown: false, finishing: false });
     let overlay = app.get_webview_window(OVERLAY_LABEL).ok_or("找不到截图窗口")?;
@@ -278,12 +287,21 @@ pub async fn finish_screenshot(app: AppHandle, request: Request<'_>) -> Result<O
         session.finishing = true;
         session.origin
     };
-    let result = match action.as_str() {
+    let result = (|| match action.as_str() {
         "copy" => copy_image(&app, rgba, width, height).map(|_| None),
         "save" => save_image(&app, rgba, width, height).map(Some),
-        "pin" => Ok(None),
+        "pin" => auto_save_image(&app, rgba, width, height).map(|_| None),
+        "explain" | "translate" => {
+            let settings = app.state::<AppState>().settings.lock().clone();
+            let image = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(encode_png(rgba, width, height)?));
+            crate::open_action_context(&app, crate::action_windows::ActionOpenPayload {
+                action: action.clone(), text: "截图".to_string(), target_lang: settings.translate_target_lang,
+                reasoning_effort: if action == "translate" { settings.translate_reasoning_effort } else { settings.explain_reasoning_effort },
+                pinned: settings.auto_pin, image: Some(image),
+            }).map(|_| None)
+        }
         _ => Err("未知的截图操作".to_string()),
-    };
+    })();
     match result {
         Ok(path) => {
             end_session(&app, Some(id));
@@ -302,6 +320,12 @@ pub async fn finish_screenshot(app: AppHandle, request: Request<'_>) -> Result<O
 }
 
 pub fn copy_image(app: &AppHandle, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
+    copy_to_clipboard(app, rgba, width, height)?;
+    auto_save_image(app, rgba, width, height).map_err(|error| format!("图片已复制，但自动保存失败：{error}"))?;
+    Ok(())
+}
+
+pub fn copy_to_clipboard(app: &AppHandle, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
     app.clipboard()
         .write_image(&Image::new(rgba, width, height))
         .map_err(|error| format!("复制图片失败：{error}"))
@@ -354,6 +378,7 @@ pub fn screenshot_dir(settings: &AppSettings) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+#[cfg(test)]
 pub fn unique_png_path(dir: &Path, stamp: &str) -> PathBuf {
     let base = format!("划词助手_{stamp}");
     let mut path = dir.join(format!("{base}.png"));
@@ -379,7 +404,73 @@ pub fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, Strin
 }
 
 pub fn save_image(app: &AppHandle, rgba: &[u8], width: u32, height: u32) -> Result<String, String> {
-    write_png(app, encode_png(rgba, width, height)?)
+    save_png_dialog(app, encode_png_rgba(rgba, width, height)?)
+}
+
+fn library_index() -> PathBuf {
+    crate::config::settings_path().with_file_name("screenshot-history.json")
+}
+
+pub fn cleanup_library(app: &AppHandle) -> Result<usize, String> {
+    let days = app.state::<AppState>().settings.lock().screenshot_retention_days;
+    if days == 0 { return Ok(0); }
+    let state = app.state::<ScreenshotState>();
+    let _guard = state.library.lock();
+    let index = library_index();
+    crate::screenshot_library::Library::load(&index)?.cleanup(&index, days, crate::screenshot_library::timestamp())
+}
+
+pub fn schedule_cleanup(app: &AppHandle) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let app = handle.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                if let Err(error) = cleanup_library(&app) { eprintln!("[screenshot-library] {error}"); }
+            }).await;
+            tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+        }
+    });
+}
+
+fn auto_save_image(app: &AppHandle, rgba: &[u8], width: u32, height: u32) -> Result<Option<String>, String> {
+    let settings = app.state::<AppState>().settings.lock().clone();
+    if !settings.screenshot_auto_save { return Ok(None); }
+    write_png(app, encode_png_rgba(rgba, width, height)?).map(Some)
+}
+
+fn remember_save_dir(app: &AppHandle, dir: &Path) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let mut settings = state.settings.lock();
+    let mut next = settings.clone();
+    next.screenshot_save_dir = dir.display().to_string();
+    crate::config::save_settings(&next)?;
+    *settings = next.clone();
+    drop(settings);
+    let _ = app.emit("settings:updated", next);
+    Ok(())
+}
+
+pub fn save_png_dialog(app: &AppHandle, bytes: Vec<u8>) -> Result<String, String> {
+    let dir = screenshot_dir(&app.state::<AppState>().settings.lock())?;
+    let mut dialog = app.dialog().file()
+        .set_title("保存截图")
+        .set_directory(&dir)
+        .set_file_name(format!("划词助手_{}.png", capture::local_timestamp()))
+        .add_filter("PNG 图片", &["png"]);
+    if let Some(window) = app.webview_windows().values().find(|window| window.is_focused().unwrap_or(false)) { dialog = dialog.set_parent(window); }
+    let path = dialog.blocking_save_file().ok_or("已取消保存，截图已保留")?
+        .into_path().map_err(|error| error.to_string())?;
+    crate::screenshot_library::write_atomic(&path, &bytes)?;
+    if let Some(parent) = path.parent() { remember_save_dir(app, parent)?; }
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+pub async fn choose_screenshot_folder(app: AppHandle, window: WebviewWindow) -> Result<Option<String>, String> {
+    let dir = screenshot_dir(&app.state::<AppState>().settings.lock())?;
+    let chosen = app.dialog().file().set_parent(&window).set_title("选择截图保存文件夹").set_directory(dir).blocking_pick_folder();
+    chosen.map(|path| path.into_path().map(|path| path.display().to_string()).map_err(|error| error.to_string())).transpose()
 }
 
 /// Encodes RGBA keeping transparency (device frames have transparent surroundings).
@@ -397,18 +488,14 @@ pub fn encode_png_rgba(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, 
 
 /// Writes encoded PNG bytes to a new file in the screenshot folder and returns its path.
 pub fn write_png(app: &AppHandle, bytes: Vec<u8>) -> Result<String, String> {
-    let dir = screenshot_dir(&app.state::<AppState>().settings.lock())?;
-    fs::create_dir_all(&dir).map_err(|error| format!("无法创建保存文件夹：{error}"))?;
-    let path = unique_png_path(&dir, &capture::local_timestamp());
-    let temp = path.with_extension("png.part");
-    fs::write(&temp, bytes).map_err(|error| {
-        let _ = fs::remove_file(&temp);
-        format!("保存图片失败：{error}")
-    })?;
-    fs::rename(&temp, &path).map_err(|error| {
-        let _ = fs::remove_file(&temp);
-        format!("保存图片失败：{error}")
-    })?;
+    let settings = app.state::<AppState>().settings.lock().clone();
+    let dir = screenshot_dir(&settings)?;
+    let state = app.state::<ScreenshotState>();
+    let _guard = state.library.lock();
+    let index = library_index();
+    let mut library = crate::screenshot_library::Library::load(&index)?;
+    let path = library.save(&index, &dir, &capture::local_timestamp(), &bytes)?;
+    if let Err(error) = library.cleanup(&index, settings.screenshot_retention_days, crate::screenshot_library::timestamp()) { eprintln!("[screenshot-library] {error}"); }
     Ok(path.display().to_string())
 }
 

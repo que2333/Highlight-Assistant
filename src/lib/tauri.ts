@@ -67,6 +67,9 @@ export interface AppSettings {
   scrollScreenshotShortcut: string;
   screenshotHideWindows: boolean;
   screenshotSaveDir: string;
+  screenshotAutoSave: boolean;
+  screenshotRetentionDays: number;
+  screenshotProviderId: string;
 }
 
 export interface ScreenRect {
@@ -81,9 +84,10 @@ export interface ScreenshotSession {
   width: number;
   height: number;
   monitors: ScreenRect[];
+  windows: ScreenRect[];
 }
 
-export type ScreenshotAction = "copy" | "save" | "pin";
+export type ScreenshotAction = "copy" | "save" | "pin" | "explain" | "translate";
 
 /** Long-screenshot overlay session; all rects are overlay physical pixels. */
 export interface CaptureSession {
@@ -122,6 +126,7 @@ export interface ActionOpenPayload {
   targetLang: string;
   reasoningEffort: ReasoningEffort;
   pinned: boolean;
+  image: string | null;
 }
 
 export interface AiChunkPayload {
@@ -224,6 +229,8 @@ export const api = {
   savePin: () => invoke<string>("save_pin"),
   getScreenshotDefaultDir: () => invoke<string>("get_screenshot_default_dir"),
   openScreenshotFolder: () => invoke<void>("open_screenshot_folder"),
+  setTranslateTarget: (language: string) => invoke<void>("set_translate_target", { language }),
+  chooseScreenshotFolder: () => invoke<string | null>("choose_screenshot_folder"),
   screenshotHandoff: (id: number, target: "scroll" | "wrap", rect: ScreenRect | null) =>
     invoke<void>("screenshot_handoff", { id, target, rect }),
   getCaptureSession: () => invoke<CaptureSession | null>("get_capture_session"),

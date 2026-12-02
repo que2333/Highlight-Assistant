@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { Check, Download, LoaderCircle, Pause, Play, X } from "lucide-react";
 import { api, type CaptureSession, type ScreenRect } from "../lib/tauri";
-import { HANDLES, clamp, contains, handlePoint, monitorAt, moveRect, placeToolbar, rectFromPoints, resizeRect, type Handle, type Point } from "../lib/screenshot";
+import { HANDLES, clamp, contains, handlePoint, monitorAt, moveRect, placeToolbar, rectFromPoints, resizeRect, windowAt, type Handle, type Point } from "../lib/screenshot";
 
 const MASK = "#0000004d";
 const MIN_SIDE = 20;
@@ -20,14 +20,6 @@ type Drag =
   | { mode: "resize"; handle: Handle; origin: ScreenRect };
 
 interface Preview { width: number; height: number }
-
-function intersect(rect: ScreenRect, bounds: ScreenRect): ScreenRect | null {
-  const x = Math.max(rect.x, bounds.x);
-  const y = Math.max(rect.y, bounds.y);
-  const right = Math.min(rect.x + rect.width, bounds.x + bounds.width);
-  const bottom = Math.min(rect.y + rect.height, bounds.y + bounds.height);
-  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
-}
 
 /** Preview panel position: right of the selection, then left, top, bottom, finally inside (CSS pixels). */
 function placePreview(selection: ScreenRect, size: { width: number; height: number }, bounds: ScreenRect) {
@@ -206,6 +198,7 @@ export function CaptureWindow() {
       reset();
     } catch (error) {
       setPhase(previous);
+      if (previous === "running") setPaused(true);
       showNotice(String(error), true);
     }
   }, [session, selection, phase, reset, showNotice]);
@@ -244,10 +237,7 @@ export function CaptureWindow() {
 
   const snapTarget = (point: Point) => {
     if (!session) return null;
-    const full = { x: 0, y: 0, width: session.width, height: session.height };
-    const window = session.windows.find((rect) => contains(rect, point));
-    const target = window ?? monitorAt(session.monitors, point);
-    return target ? intersect(target, full) : null;
+    return windowAt(session.windows, session.monitors, point, session.width, session.height);
   };
 
   const onPointerDown = (event: ReactPointerEvent) => {

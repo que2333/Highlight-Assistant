@@ -1,13 +1,14 @@
 {
   "name": "liteask",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Lightweight cross-platform (macOS & Windows) AI selection assistant and global Quick Ask popup powered by Tauri v2",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "dev:preview": "node scripts/preview.mjs",
     "build": "tsc && vite build",
+    "test:screenshot": "node --test scripts/screenshot-geometry.test.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",

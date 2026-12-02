@@ -45,7 +45,7 @@ pub fn capture_rect(x: i32, y: i32, width: i32, height: i32) -> Result<CapturedI
     use std::ffi::c_void;
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
-        BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HGDIOBJ, SRCCOPY,
+        GdiFlush, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HGDIOBJ, SRCCOPY,
     };
 
     unsafe {
@@ -85,6 +85,7 @@ pub fn capture_rect(x: i32, y: i32, width: i32, height: i32) -> Result<CapturedI
         let previous = SelectObject(memory, HGDIOBJ::from(bitmap));
         let copied = BitBlt(memory, 0, 0, width, height, Some(screen), x, y, SRCCOPY | CAPTUREBLT);
         let result = copied.map(|_| {
+            let _ = GdiFlush();
             let length = width as usize * height as usize * 4;
             let mut rgba = std::slice::from_raw_parts(bits as *const u8, length).to_vec();
             bgra_to_opaque_rgba(&mut rgba);
@@ -185,13 +186,14 @@ impl RegionGrabber {
 
     /// Copies the region into the internal buffer and returns it as top-down BGRA (alpha undefined).
     pub fn grab(&mut self, draw_cursor: bool) -> Result<&[u8], String> {
-        use windows::Win32::Graphics::Gdi::{BitBlt, CAPTUREBLT, SRCCOPY};
+        use windows::Win32::Graphics::Gdi::{BitBlt, GdiFlush, CAPTUREBLT, SRCCOPY};
         unsafe {
             BitBlt(self.memory, 0, 0, self.width, self.height, Some(self.screen), self.x, self.y, SRCCOPY | CAPTUREBLT)
                 .map_err(|error| format!("截取屏幕失败：{error}"))?;
             if draw_cursor {
                 self.draw_cursor();
             }
+            let _ = GdiFlush();
             let length = self.width as usize * self.height as usize * 4;
             Ok(std::slice::from_raw_parts(self.bits as *const u8, length))
         }

@@ -28,8 +28,11 @@
    - 快捷键 `Alt+Z`（可在设置中修改）或托盘菜单开始截图，截图流程参考小旺 AI 截图：框选后在选区旁显示工具栏，工具参数在下方就近展开。
    - 标注支持矩形、圆形、箭头、画笔、马赛克/模糊、文字、高亮、序号和取色，可撤销；完成后复制、保存为 PNG 或固定为可多开的贴图。
    - 长截图：快捷键 `Alt+C`、托盘菜单或截图工具栏按 `C` 开始，框选后自动滚动拼接，带实时预览。
+   - 截图时悬停吸附鼠标下的应用窗口，单击确认，也可直接拖动自由框选。
+   - 下载按钮弹出 PNG 保存对话框并记住文件夹；勾号复制并按设置自动保存。支持永久、30 天、15 天、7 天保留期限，只清理本程序记录的自动保存图片。
+   - 截图解释（`J`）和翻译（`F`）使用合成后的截图与支持图片输入的自有模型，可在截图设置中选择。结果支持流式输出、取消、重试及翻译语言切换。
    - 带壳截图：托盘菜单或截图工具栏按 `K` 选择电脑、手机或平板外壳。外壳图片来自 [mockuphone](https://github.com/oursky/mockuphone)（Apache-2.0，见 [NOTICE](NOTICE)）。
-   - OCR、截图翻译/解释和录屏暂不提供，范围见 [FEATURE_SUPPORT.md](FEATURE_SUPPORT.md)。
+   - OCR 和录屏仍暂缓，范围见 [FEATURE_SUPPORT.md](FEATURE_SUPPORT.md)。
 6. **GitHub Releases 发布入口**
    - 设置页或托盘菜单的「查看发布版本」打开 GitHub Releases，当前 UI 不提供应用内自动下载安装更新。
 
@@ -51,7 +54,7 @@ npm run tauri:build    # 打包正式版
 
 ### 在 GitHub 生成 Windows exe
 
-在 Actions 中手动运行 `Build Windows exe` 工作流。完成后，`Highlight-Assistant-Windows-release` 产物包含 Release 模式的独立 `划词助手.exe` 和 NSIS `划词助手_0.2.6_x64-setup.exe` 安装包；安装后的主程序也命名为 `划词助手.exe`。该流程只生成可下载的构建产物，不创建 GitHub Release；使用单独的构建配置关闭更新签名产物生成，不要求配置更新签名密钥，也不修改应用的常规配置。
+在 Actions 中手动运行 `Build Windows exe` 工作流。完成后，`Highlight-Assistant-Windows-release` 产物包含 Release 模式的独立 `划词助手.exe` 和 NSIS `划词助手_0.3.1_x64-setup.exe` 安装包；安装后的主程序也命名为 `划词助手.exe`。该流程只生成可下载的构建产物，不创建 GitHub Release；使用单独的构建配置关闭更新签名产物生成，不要求配置更新签名密钥，也不修改应用的常规配置。
 
 Windows 安装版和独立程序共用 `%APPDATA%\LiteAsk\settings.json` 中的本机配置，沿用旧目录以保留已有设置；覆盖安装不会清空供应商和快捷键，配置文件不会随安装包分发。没有配置时，首次启动还会尝试读取本机 OpenCode Go 已有凭据。
 

@@ -261,7 +261,7 @@ pub fn compose(model: &Model, shot: &Raster) -> Result<Raster, String> {
 fn output(app: &AppHandle, image: &Raster, action: &str) -> Result<Option<String>, String> {
     match action {
         "copy" => screenshot::copy_image(app, &image.data, image.width, image.height).map(|_| None),
-        "save" => screenshot::write_png(app, screenshot::encode_png_rgba(&image.data, image.width, image.height)?).map(Some),
+        "save" => screenshot::save_png_dialog(app, screenshot::encode_png_rgba(&image.data, image.width, image.height)?).map(Some),
         _ => Err("未知的带壳截图操作".to_string()),
     }
 }
@@ -314,8 +314,8 @@ pub async fn wrap_fullscreen(app: AppHandle, window: WebviewWindow, id: String) 
     })
     .await
     .map_err(|error| error.to_string())??;
-    let path = output(&app, &framed, "save")?.unwrap_or_default();
-    let _ = output(&app, &framed, "copy");
+    let path = screenshot::write_png(&app, screenshot::encode_png_rgba(&framed.data, framed.width, framed.height)?)?;
+    screenshot::copy_to_clipboard(&app, &framed.data, framed.width, framed.height)?;
     Ok(path)
 }
 

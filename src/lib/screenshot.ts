@@ -75,6 +75,16 @@ export function monitorAt(monitors: ScreenRect[], point: Point) {
   return monitors.find((monitor) => contains({ ...monitor, width: monitor.width - 1, height: monitor.height - 1 }, point)) ?? null;
 }
 
+export function windowAt(windows: ScreenRect[], monitors: ScreenRect[], point: Point, width: number, height: number): ScreenRect | null {
+  const target = windows.find((rect) => rect.width > 0 && rect.height > 0 && contains({ ...rect, width: rect.width - 1, height: rect.height - 1 }, point)) ?? monitorAt(monitors, point);
+  if (!target) return null;
+  const x = Math.max(0, target.x);
+  const y = Math.max(0, target.y);
+  const right = Math.min(width, target.x + target.width);
+  const bottom = Math.min(height, target.y + target.height);
+  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
+}
+
 /** Places the toolbar below the selection, then above it, then inside its top edge (CSS pixels). */
 export function placeToolbar(selection: ScreenRect, size: { width: number; height: number }, bounds: ScreenRect, gap = 8) {
   const left = clamp(selection.x + selection.width - size.width, bounds.x + gap, bounds.x + bounds.width - size.width - gap);

@@ -10,6 +10,7 @@ pub struct ActionOpenPayload {
     pub target_lang: String,
     pub reasoning_effort: String,
     pub pinned: bool,
+    pub image: Option<String>,
 }
 
 struct ActionWindowState {
@@ -99,8 +100,22 @@ mod tests {
     fn context(text: &str) -> ActionOpenPayload {
         ActionOpenPayload {
             action: "explain".into(), text: text.into(), target_lang: "zh-CN".into(),
-            reasoning_effort: "low".into(), pinned: true,
+            reasoning_effort: "low".into(), pinned: true, image: None,
         }
+    }
+
+    #[test]
+    fn screenshot_results_keep_their_own_image_for_regeneration() {
+        let mut windows = ActionWindows::default();
+        let mut first = context("截图");
+        first.image = Some("data:image/png;base64,Zmlyc3Q=".into());
+        let mut second = context("截图");
+        second.image = Some("data:image/png;base64,c2Vjb25k".into());
+        windows.insert("image-first".into(), first);
+        windows.insert("image-second".into(), second);
+        windows.start_request("image-first", "translate-ja".into(), true).unwrap();
+        windows.remove("image-second");
+        assert_eq!(windows.context("image-first").unwrap().image.as_deref(), Some("data:image/png;base64,Zmlyc3Q="));
     }
 
     #[test]

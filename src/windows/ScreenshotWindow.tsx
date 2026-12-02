@@ -2,13 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 import { flushSync } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import {
-  Check, Circle, Download, Grid2x2, Keyboard, ListOrdered, MonitorSmartphone, MoveUpRight, Pencil, Pin, Pipette, ScrollText, Square, SquareSquare, Type, Undo2, X,
+  Check, Circle, Download, FileQuestion, Grid2x2, Keyboard, Languages, ListOrdered, MonitorSmartphone, MoveUpRight, Pencil, Pin, Pipette, ScrollText, Square, SquareSquare, Type, Undo2, X,
   type LucideIcon,
 } from "lucide-react";
 import { api, type ScreenRect, type ScreenshotAction, type ScreenshotSession } from "../lib/tauri";
 import {
   HANDLES, TEXT_FONT, TEXT_LINE_HEIGHT, clamp, clampPoint, contains, drawScene, handlePoint, hex, monitorAt, moveRect, placeToolbar,
-  rectFromPoints, renderRegion, resizeRect, shapeIsVisible, type Handle, type Point, type Shape, type Tool,
+  rectFromPoints, renderRegion, resizeRect, shapeIsVisible, windowAt, type Handle, type Point, type Shape, type Tool,
 } from "../lib/screenshot";
 
 const TOOLS: { id: Tool; name: string; icon: LucideIcon; key?: string }[] = [
@@ -261,6 +261,8 @@ export function ScreenshotWindow() {
       if (key === "r") { event.preventDefault(); void finish("pin"); return; }
       if (key === "c") { event.preventDefault(); handoff("scroll"); return; }
       if (key === "k") { event.preventDefault(); handoff("wrap"); return; }
+      if (key === "j") { event.preventDefault(); void finish("explain"); return; }
+      if (key === "f") { event.preventDefault(); void finish("translate"); return; }
       const shortcut = TOOLS.find((item) => item.key === event.key);
       if (shortcut) { event.preventDefault(); chooseTool(shortcut.id); }
     };
@@ -355,8 +357,7 @@ export function ScreenshotWindow() {
       const point = toImage(event);
       const rect = rectFromPoints(drag.start, point);
       if (rect.width < 4 || rect.height < 4) {
-        const monitor = monitorAt(session?.monitors ?? [], point);
-        setSelection(monitor ?? { x: 0, y: 0, width, height });
+        setSelection(snapTarget(point));
       } else setSelection(rect);
     } else if (drag.mode === "resize" || drag.mode === "move") {
       setSelection((rect) => (rect && rect.width >= 1 && rect.height >= 1 ? rect : drag.mode === "move" ? drag.origin : drag.origin));
@@ -378,6 +379,11 @@ export function ScreenshotWindow() {
   };
 
   const monitors = session?.monitors ?? [];
+  const snapTarget = (point: Point): ScreenRect => {
+    return windowAt(session?.windows ?? [], monitors, point, width, height) ?? { x: 0, y: 0, width, height };
+  };
+  const hoverTarget = !selection && pointer ? snapTarget(pointer) : null;
+  const hoverCss = hoverTarget ? { x: css(hoverTarget.x), y: css(hoverTarget.y), width: css(hoverTarget.width), height: css(hoverTarget.height) } : null;
   const anchor = selection ? { x: selection.x + Math.max(0, selection.width - 1), y: selection.y + Math.max(0, selection.height - 1) } : pointer;
   const boundsImage = (anchor && monitorAt(monitors, anchor)) ?? { x: 0, y: 0, width, height };
   const bounds = { x: css(boundsImage.x), y: css(boundsImage.y), width: css(boundsImage.width), height: css(boundsImage.height) };
@@ -458,14 +464,17 @@ export function ScreenshotWindow() {
     onPointerEnter={() => setHovered(id)} onPointerLeave={() => setHovered((value) => (value === id ? null : value))}
     onClick={onClick}><Icon size={20} strokeWidth={1.9} /></button>;
   const tipText = hovered ? ({
-    scroll: "长截图 C", wrap: "带壳截图 K", pin: "贴图 R", undo: "撤销 Ctrl+Z", save: "保存 S", cancel: "退出 Esc", done: "完成 Enter",
+    explain: "解释 J", translate: "翻译 F", scroll: "长截图 C", wrap: "带壳截图 K", pin: "贴图 R", undo: "撤销 Ctrl+Z", save: "另存为 S", cancel: "退出 Esc", done: "复制并按设置自动保存 Enter",
   } as Record<string, string>)[hovered] ?? (() => { const item = TOOLS.find((entry) => entry.id === hovered); return item ? `${item.name}${item.key ? ` ${item.key}` : ""}` : ""; })() : "";
 
   return <div className="shot-root" style={{ cursor }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
     onMouseDown={(event) => { if (!(event.target as HTMLElement).closest("textarea,input,button")) event.preventDefault(); }}
     onPointerLeave={() => { if (!dragRef.current) setPointer(null); }} onContextMenu={onContextMenu}>
     <canvas ref={bgRef} className="shot-bg" style={{ width: css(width), height: css(height) }} />
-    {!selectionCss && <div className="shot-dim" style={{ background: DIM }} />}
+    {!selectionCss && !hoverCss && <div className="shot-dim" style={{ background: DIM }} />}
+    {hoverCss && <div className="shot-selection" style={{ left: hoverCss.x, top: hoverCss.y, width: hoverCss.width, height: hoverCss.height, boxShadow: `0 0 0 40000px ${DIM}` }}>
+      <span className="shot-frame" /><span className="shot-size" data-inside={hoverCss.y < 30}>{hoverTarget!.width} × {hoverTarget!.height}</span>
+    </div>}
     {selectionCss && <div className="shot-selection" style={{ left: selectionCss.x, top: selectionCss.y, width: selectionCss.width, height: selectionCss.height, boxShadow: `0 0 0 40000px ${DIM}` }}>
       <canvas ref={workRef} className="shot-work" hidden={!visibleShapes.length} />
       <span className="shot-frame" />
@@ -486,13 +495,15 @@ export function ScreenshotWindow() {
         if (event.key === "Escape" || (event.key === "Enter" && event.ctrlKey)) { event.preventDefault(); commitText(); }
       }} />}
     {showToolbar && toolbarPosition && <div ref={toolbarRef} className="shot-toolbar" role="toolbar" aria-label="截图工具"
-      style={{ left: toolbarPosition.left, top: toolbarPosition.top }}
+      style={{ left: toolbarPosition.left, top: toolbarPosition.top, maxWidth: Math.max(60, bounds.width - 16) }}
       onPointerDown={(event) => event.stopPropagation()} onPointerEnter={() => setOverToolbar(true)} onPointerLeave={() => { setOverToolbar(false); setHovered(null); }} onContextMenu={(event) => event.stopPropagation()}>
       {TOOLS.map((item) => toolbarButton(item.id, item.name, item.icon, () => chooseTool(item.id), { pressed: tool === item.id }))}
       <span className="shot-divider" />
       {toolbarButton("scroll", "长截图", ScrollText, () => handoff("scroll"))}
       {toolbarButton("wrap", "带壳截图", MonitorSmartphone, () => handoff("wrap"))}
       {toolbarButton("pin", "贴图", Pin, () => void finish("pin"))}
+      {toolbarButton("translate", "翻译", Languages, () => void finish("translate"))}
+      {toolbarButton("explain", "解释", FileQuestion, () => void finish("explain"))}
       <span className="shot-divider" />
       {toolbarButton("undo", "撤销", Undo2, undo, { disabled: !shapes.length })}
       {toolbarButton("save", "保存", Download, () => void finish("save"))}

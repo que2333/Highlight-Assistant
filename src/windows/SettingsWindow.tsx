@@ -24,13 +24,13 @@ function OpacityControl({ value, onCommit }: { value: number; onCommit: (value: 
   return <><output className="opacity-value">{draft}%</output><input className="cs-range" aria-label="功能窗口透明度" type="range" min={20} max={100} value={draft} onChange={(event) => setDraft(Number(event.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} /></>;
 }
 
-function SaveFolderControl({ value, onCommit, onOpen }: { value: string; onCommit: (value: string) => void; onOpen: () => void }) {
+function SaveFolderControl({ value, onCommit, onOpen, onChoose }: { value: string; onCommit: (value: string) => void; onOpen: () => void; onChoose: () => void }) {
   const [draft, setDraft] = useState(value);
   const [placeholder, setPlaceholder] = useState("");
   useEffect(() => setDraft(value), [value]);
   useEffect(() => { void api.getScreenshotDefaultDir().then(setPlaceholder).catch(() => undefined); }, []);
   const commit = () => { const next = draft.trim(); if (next !== value) onCommit(next); else setDraft(value); };
-  return <><input className="cs-input screenshot-folder" aria-label="截图保存位置" placeholder={placeholder} spellCheck={false} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={commit} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /><button className="cs-button" onClick={onOpen}><FolderOpen size={14} />打开</button></>;
+  return <><input className="cs-input screenshot-folder" aria-label="截图保存位置" placeholder={placeholder} spellCheck={false} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={commit} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /><button className="cs-button" onClick={onChoose}>选择</button><button className="cs-button" onClick={onOpen}><FolderOpen size={14} />打开</button></>;
 }
 
 export function SettingsWindow() {
@@ -49,6 +49,7 @@ export function SettingsWindow() {
   const [dropId, setDropId] = useState<string | null>(null);
   const [searchUrl, setSearchUrl] = useState("");
   const [trusted, setTrusted] = useState(true);
+  const [retention, setRetention] = useState<number | null>(null);
   const apply = (value: AppSettings) => { const normalized = normalizeSettings(value); current.current = normalized; setSettings(normalized); };
 
   const commit = useCallback((patch: Partial<AppSettings>): Promise<boolean> => {
@@ -78,6 +79,11 @@ export function SettingsWindow() {
 
   const checkUpdate = useCallback(() => {
     void api.openExternal("https://github.com/que2333/Highlight-Assistant/releases").catch((error) => setStatus({ text: String(error), error: true }));
+  }, []);
+
+  useEffect(() => {
+    const listener = listen<string>("screenshot:cleanup-error", (event) => setStatus({ text: event.payload, error: true }));
+    return () => { void listener.then((unlisten) => unlisten()); };
   }, []);
 
   useEffect(() => {
@@ -169,7 +175,10 @@ export function SettingsWindow() {
       <SettingRow title="截图快捷键" description="按下快捷键后框选屏幕区域，可标注、复制、保存或贴图；工具栏中按 C 转长截图，按 K 选择带壳截图。也可从托盘菜单开始截图。"><button className="cs-button cs-mono" onClick={() => setDialog("screenshot-shortcut")}>{settings.screenshotShortcut}</button></SettingRow>
       <SettingRow title="长截图快捷键" description="框选需要滚动的区域，点击开始后自动滚动并拼接。也可从托盘菜单开始长截图或带壳截图。"><button className="cs-button cs-mono" onClick={() => setDialog("scroll-shortcut")}>{settings.scrollScreenshotShortcut || "未设置"}</button></SettingRow>
       <SettingRow title="截图时隐藏本应用窗口" description="截图前暂时隐藏设置、快捷问答和划词结果窗口，结束后恢复。贴图不会被隐藏。"><Switch label="截图时隐藏本应用窗口" checked={settings.screenshotHideWindows} onChange={(value) => void commit({ screenshotHideWindows: value })} /></SettingRow>
-      <SettingRow title="保存位置" description="截图或贴图保存为 PNG 时写入此文件夹。留空使用默认位置。"><SaveFolderControl value={settings.screenshotSaveDir} onCommit={(value) => void commit({ screenshotSaveDir: value })} onOpen={() => void api.openScreenshotFolder().catch((error) => setStatus({ text: String(error), error: true }))} /></SettingRow>
+      <SettingRow title="自动保存" description="点击对号时复制图片，并自动保存到下方文件夹。下载按钮可另外选择保存路径；手动导出的文件不受保留期限影响。"><Switch label="截图自动保存" checked={settings.screenshotAutoSave} onChange={(value) => void commit({ screenshotAutoSave: value })} /></SettingRow>
+      <SettingRow title="保存位置" description="自动保存的截图存放在此处。下载时选定的新文件夹也会被记住。留空使用默认位置。"><SaveFolderControl value={settings.screenshotSaveDir} onCommit={(value) => void commit({ screenshotSaveDir: value })} onChoose={() => void api.chooseScreenshotFolder().then((path) => { if (path) void commit({ screenshotSaveDir: path }); }).catch((error) => setStatus({ text: String(error), error: true }))} onOpen={() => void api.openScreenshotFolder().catch((error) => setStatus({ text: String(error), error: true }))} /></SettingRow>
+      <SettingRow title="图片保留时间" description="只清理本程序记录的自动保存图片；你手动导出、修改或放入文件夹的其他图片会保留。"><select className="cs-select" aria-label="图片保留时间" value={settings.screenshotRetentionDays} onChange={(event) => { const days = Number(event.target.value); if (days > 0 && (settings.screenshotRetentionDays === 0 || days < settings.screenshotRetentionDays)) setRetention(days); else void commit({ screenshotRetentionDays: days }); }}><option value={0}>永久</option><option value={30}>30 天</option><option value={15}>15 天</option><option value={7}>7 天</option></select></SettingRow>
+      <SettingRow title="图片 AI 模型" description="用于截图解释和翻译，请选择支持图片输入的模型。留空跟随当前模型。"><select className="cs-select" aria-label="图片 AI 模型" value={settings.screenshotProviderId} onChange={(event) => void commit({ screenshotProviderId: event.target.value })}><option value="">跟随当前模型</option>{settings.providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name} · {provider.model}</option>)}</select></SettingRow>
     </SettingGroup>}
     <SettingGroup title="应用设置">
       <SettingRow title="快捷问答" description="使用全局快捷键打开独立的 AI 对话窗口。"><button className="cs-button cs-mono" onClick={() => setDialog("quick-shortcut")}>{settings.quickAskShortcut}</button></SettingRow>
@@ -180,6 +189,7 @@ export function SettingsWindow() {
     <footer className="settings-footnote"><span>划词助手</span><span>设置自动保存</span></footer>
   </div>
   {status && <div className="settings-status" role={status.error || status.warning ? "alert" : "status"} data-error={status.error} data-warning={status.warning}>{!status.error && !status.warning && <Check size={14} className="settings-status-success" />}<span>{status.text}</span><button className="cs-icon-button" aria-label="关闭提示" onClick={() => setStatus(null)}><X size={12} /></button></div>}
+  {retention !== null && <Modal title={`修改图片保留时间为 ${retention} 天`} onClose={() => setRetention(null)} footer={<><button className="cs-button" onClick={() => setRetention(null)}>取消</button><button className="cs-button cs-button-primary" onClick={() => void commit({ screenshotRetentionDays: retention }).then((saved) => { if (saved) setRetention(null); })}>确定</button></>}><p>超过 {retention} 天的自动保存截图将被永久删除，此操作无法撤销。手动导出的图片不受影响。</p></Modal>}
   {dialog === "providers" && <ProviderDialog settings={settings} onSave={commit} onClose={() => setDialog(null)} />}
   {dialog === "filter" && settings.selectionFilterMode !== "off" && <FilterDialog mode={settings.selectionFilterMode} values={settings[settings.selectionFilterMode]} onSave={(values) => commit({ [settings.selectionFilterMode]: values })} onClose={() => setDialog(null)} />}
   {dialog === "action" && <ActionDialog action={editingAction} settings={settings} onClose={() => setDialog(null)} onSave={(action) => commit({ customActions: [...settings.customActions.filter((item) => item.id !== action.id), action], selectionActionOrder: settings.selectionActionOrder.includes(action.id) ? settings.selectionActionOrder : [...settings.selectionActionOrder, action.id] })} />}
