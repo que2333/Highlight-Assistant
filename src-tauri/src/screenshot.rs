@@ -716,7 +716,7 @@ pub async fn open_screenshot_library(app: AppHandle) -> Result<(), String> {
         return window.set_focus().map_err(|error| error.to_string());
     }
     WebviewWindowBuilder::new(&app, "screenshot-library", WebviewUrl::App("index.html#/screenshots".into()))
-        .title("划词助手 我的图片").inner_size(1100.0, 740.0).min_inner_size(640.0, 420.0).center().build().map(|_| ()).map_err(|error| error.to_string())
+        .title("划词助手 我的图片").decorations(!cfg!(target_os = "windows")).inner_size(1100.0, 740.0).min_inner_size(640.0, 420.0).center().build().map(|_| ()).map_err(|error| error.to_string())
 }
 
 #[tauri::command]

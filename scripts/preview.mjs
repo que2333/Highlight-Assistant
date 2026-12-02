@@ -161,7 +161,9 @@ mockIPC(async (command, payload = {}) => {
     case "save_pin": return savedShotPath();
     case "get_screenshot_default_dir": return defaultShotDir;
     case "open_screenshot_folder": return;
-    case "plugin:window|start_dragging": return;
+    case "plugin:window|start_dragging": case "plugin:window|minimize": return;
+    case "plugin:window|is_maximized": return false;
+    case "plugin:window|toggle_maximize": return;
     case "plugin:window|set_size": if (location.hash === "#/pin") { const size = payload.value.size; pinSize = { width: size.width / devicePixelRatio, height: size.height / devicePixelRatio }; fit(); } return;
     case "plugin:window|close": if (location.hash === "#/pin") { pin = null; pinSize = null; location.hash = "/screenshot"; } return;
     default: throw new Error("此功能需要桌面版；浏览器预览未调用系统接口或模型服务。");

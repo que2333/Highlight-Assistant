@@ -67,6 +67,9 @@ button:disabled { cursor: not-allowed; opacity: 0.4; }
 button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent); outline-offset: 3px; }
 button, input, textarea, select, a { -webkit-app-region: no-drag; }
 h1, h2, p { margin: 0; }
+.app-window { height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); }
+.app-window > .window-header { flex-shrink: 0; }
+.app-window > .settings-page, .app-window > .xw-library { height: auto; flex: 1; min-height: 0; }
 .settings-page { height: 100%; overflow: auto; background: var(--surface); padding: 24px; }
 .settings-column { width: 100%; max-width: 1024px; margin: 0 auto; }
 .setting-group { padding: 16px; margin-top: 16px; background: var(--surface); border: 1px solid var(--border-color); border-radius: 12px; }

@@ -10,6 +10,7 @@ import { ChooseWrapWindow } from "./windows/ChooseWrapWindow";
 import { MobileWrapWindow } from "./windows/MobileWrapWindow";
 import { QrResultWindow } from "./windows/QrResultWindow";
 import { ScreenshotLibraryWindow } from "./windows/ScreenshotLibraryWindow";
+import { AppWindow } from "./components/AppWindow";
 
 function getRoute(): string {
   return window.location.hash.replace(/^#/, "") || "/settings";
@@ -26,7 +27,7 @@ export function App() {
 
   switch (route) {
     case "/screenshots":
-      return <ScreenshotLibraryWindow />;
+      return <AppWindow title="我的图片"><ScreenshotLibraryWindow /></AppWindow>;
     case "/qrcode":
       return <QrResultWindow />;
     case "/toolbar":
@@ -47,6 +48,6 @@ export function App() {
       return <MobileWrapWindow />;
     case "/settings":
     default:
-      return <SettingsWindow />;
+      return <AppWindow title="设置"><SettingsWindow /></AppWindow>;
   }
 }

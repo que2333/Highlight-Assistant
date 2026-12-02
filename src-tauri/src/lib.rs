@@ -934,6 +934,8 @@ pub fn run() {
                 });
             }
             if let Some(settings_win) = app.get_webview_window("settings") {
+                #[cfg(target_os = "windows")]
+                let _ = settings_win.set_decorations(false);
                 let h = handle.clone();
                 settings_win.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {

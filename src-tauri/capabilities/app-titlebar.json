@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "app-titlebar",
+  "description": "设置与图库窗口的 Cherry 标题栏控制",
+  "windows": ["settings", "screenshot-library"],
+  "permissions": ["core:window:allow-minimize", "core:window:allow-toggle-maximize"]
+}
