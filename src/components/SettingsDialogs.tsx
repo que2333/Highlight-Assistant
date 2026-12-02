@@ -100,7 +100,7 @@ export function FilterDialog({ mode, values, onSave, onClose }: {
 }
 
 export function ShortcutDialog({ title, value, onSave, onClose }: {
-  title: string; value: string; onSave: (shortcut: string) => Promise<boolean>; onClose: () => void;
+  title: string; value: string; onSave: (shortcut: string, onError: (message: string) => void) => Promise<boolean>; onClose: () => void;
 }) {
   const [shortcut, setShortcut] = useState(value);
   const [saving, setSaving] = useState(false);
@@ -113,10 +113,10 @@ export function ShortcutDialog({ title, value, onSave, onClose }: {
       const modifiers = [event.metaKey && "Super", event.ctrlKey && "Ctrl", event.altKey && "Alt", event.shiftKey && "Shift"].filter(Boolean);
       if (!modifiers.length || /^(Control|Shift|Alt|Meta|OS)(Left|Right)?$/.test(event.code)) return;
       const code = event.code.replace(/^Key|^Digit/, "");
-      if (/^[A-Z0-9]$|^F\d{1,2}$|^(Space|Enter|Tab|Backspace|ArrowUp|ArrowDown|ArrowLeft|ArrowRight)$/.test(code)) setShortcut([...modifiers, code].join("+"));
+      if (/^[A-Z0-9]$|^F\d{1,2}$|^(Space|Enter|Tab|Backspace|ArrowUp|ArrowDown|ArrowLeft|ArrowRight)$/.test(code)) { setShortcut([...modifiers, code].join("+")); setError(""); }
     };
     window.addEventListener("keydown", keydown, true);
     return () => { window.removeEventListener("keydown", keydown, true); void api.setShortcutRecording(false); };
   }, []);
-  return <Modal title={title} onClose={onClose} footer={<><button className="cs-button" onClick={onClose}>取消</button><button className="cs-button cs-button-primary" disabled={saving} onClick={() => { setSaving(true); void onSave(shortcut).then((saved) => { setSaving(false); if (saved) onClose(); }); }}>确定</button></>}><div className="cs-fields"><p className="cs-field-hint">按下新的组合键（包含 Ctrl、Alt、Shift 或 Win），按 Esc 取消。</p><output className="window-source cs-mono" aria-live="polite">{shortcut}</output>{error && <p role="alert" className="cs-error">{error}</p>}</div></Modal>;
+  return <Modal title={title} onClose={saving ? () => undefined : onClose} footer={<><button className="cs-button" disabled={saving} onClick={onClose}>取消</button><button className="cs-button cs-button-primary" disabled={saving} onClick={() => { setSaving(true); setError(""); void onSave(shortcut, setError).then((saved) => { if (saved) onClose(); }).catch(() => setError("快捷键未能保存，请重试。其他设置不受影响。")).finally(() => setSaving(false)); }}>确定</button></>}><div className="cs-fields"><p className="cs-field-hint">按下新的组合键（包含 Ctrl、Alt、Shift 或 Win），按 Esc 取消。</p><output className="window-source cs-mono" aria-live="polite">{shortcut}</output>{error && <p role="alert" className="cs-error">{error}</p>}</div></Modal>;
 }

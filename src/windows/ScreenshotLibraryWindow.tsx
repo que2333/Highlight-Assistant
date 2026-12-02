@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Copy, Download, Expand, FlipHorizontal2, FlipVertical2, FolderOpen, Image, Pencil, Pin, RefreshCw, RotateCcw, RotateCw, Scan, Settings2, Trash2, X, ZoomIn, ZoomOut } from "lucide-react";
-import { AppIcon } from "../components/AppIcon";
+import { StatusToast } from "../components/StatusToast";
 import { api, type ScreenshotLibraryItem } from "../lib/tauri";
 
 const thumbnailTasks: (() => Promise<void>)[] = [];
@@ -73,7 +73,7 @@ export function ScreenshotLibraryWindow() {
     groups.set(label, [...groups.get(label) ?? [], item]);
   }
   const action = (kind: "pin" | "edit" | "copy" | "save") => { if (!opened) return; guard(api.openLibraryImage(opened.path, kind, rotation, flipX, flipY).then(() => { if (kind === "edit") setOpened(null); })); };
-  return <main className="xw-library"><header><h1><AppIcon size={30} />我的图片</h1><div><button aria-label="刷新图库" disabled={loading} onClick={() => void refresh()}><RefreshCw size={18} /></button><button aria-label="打开图片文件夹" onClick={() => guard(api.openScreenshotFolder())}><FolderOpen size={18} /></button><button aria-label="打开设置" onClick={() => guard(api.openSettings())}><Settings2 size={18} /></button></div></header>
+  return <main className="xw-library"><header><div><button aria-label="刷新图库" disabled={loading} onClick={() => void refresh()}><RefreshCw size={18} /></button><button aria-label="打开图片文件夹" onClick={() => guard(api.openScreenshotFolder())}><FolderOpen size={18} /></button><button aria-label="打开设置" onClick={() => guard(api.openSettings())}><Settings2 size={18} /></button></div></header>
     <div className="xw-library-content">{[...groups].map(([title, entries]) => <section key={title}><h2>{title}</h2><div className="xw-library-grid">{entries.map(item => <article key={item.path} className="xw-library-card"><button className="xw-image-open" aria-label={`查看截图 ${new Date(item.created * 1000).toLocaleTimeString()}`} onClick={() => setOpened(item)}><Thumbnail item={item} /></button><footer><span>{new Date(item.created * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</span><div><button aria-label="贴图" onClick={() => guard(api.openLibraryImage(item.path, "pin"))}><Pin size={14} /></button><button aria-label="编辑截图" onClick={() => guard(api.openLibraryImage(item.path, "edit"))}><Pencil size={14} /></button><button aria-label="删除截图" onClick={() => setConfirm(item)}><Trash2 size={14} /></button></div></footer></article>)}</div></section>)}{!loading && !items.length && <div className="xw-library-empty"><Image size={40} /><p>还没有图片</p><button className="xw-primary" onClick={() => guard(api.startScreenshot("screenshot"))}>开始截图</button></div>}</div>
     <button className="xw-library-capture" aria-label="开始截图" onClick={() => guard(api.startScreenshot("screenshot"))}><Scan size={28} /></button>
     {opened && <div className="xw-image-preview" role="dialog" aria-modal="true" aria-label="图片预览"><button className="xw-preview-close" aria-label="关闭预览" onClick={() => setOpened(null)}><X size={22} /></button><div ref={stageRef} className="xw-preview-stage" onWheel={event => zoomBy(event.deltaY < 0 ? 1 : -1)}
@@ -86,6 +86,6 @@ export function ScreenshotLibraryWindow() {
       <span /><button aria-label="编辑图片" onClick={() => action("edit")}><Pencil size={20} /></button><button aria-label="贴图" onClick={() => action("pin")}><Pin size={20} /></button><button aria-label="保存图片" onClick={() => action("save")}><Download size={20} /></button><button aria-label="复制图片" onClick={() => action("copy")}><Copy size={20} /></button>
     </div></div>}
     {confirm && <div className="xw-settings-backdrop"><div className="xw-confirm" role="alertdialog" aria-modal="true" aria-label="删除截图"><h3>确定删除这张图片？</h3><p>此操作不能撤销。</p><footer><button className="xw-outline" onClick={() => setConfirm(null)}>取消</button><button className="xw-primary" onClick={() => guard(api.deleteScreenshotLibraryItem(confirm.path).then(() => { setConfirm(null); void refresh(); }))}>删除</button></footer></div></div>}
-    {error && <div className="xw-library-error" role="alert">{error}<button aria-label="关闭提示" onClick={() => setError("")}><X size={14} /></button></div>}
+    <StatusToast status={error ? { text: error, error: true } : null} onClose={() => setError("")} />
   </main>;
 }

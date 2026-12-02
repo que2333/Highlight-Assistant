@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowRight, Check, Circle, Download, FileQuestion, Grid2X2, Languages, ListOrdered, MonitorSmartphone, MoveUpRight, Pencil, Pin, Pipette, QrCode, ScrollText, Square, SquareSquare, Type, Undo2, X, type LucideIcon } from "lucide-react";
 import { ScreenshotOptions } from "../components/ScreenshotOptions";
+import { StatusToast } from "../components/StatusToast";
 import { api, createRequestId, type AppSettings, type ScreenRect, type ScreenshotAction, type ScreenshotQrCode, type ScreenshotSession } from "../lib/tauri";
 import { normalizeSettings } from "../lib/selection";
 import { HANDLES, TEXT_FONT, TEXT_LINE_HEIGHT, clamp, clampPoint, clearScreenshotEffects, commitEdit, contains, drawScene, emptyEditor, handlePoint, hex, hitShape, monitorAt, moveRect, moveShape, numberTextRect, placeToolbar, rectFromPoints, renderRegion, resizeRect, resizeShape, shapeBounds, shapeIsVisible, squareEnd, undoEdit, windowAt, type EditorState, type Handle, type Point, type Shape, type Tool } from "../lib/screenshot";
@@ -92,7 +93,6 @@ export function ScreenshotWindow() {
     const resize = () => { setDpr(sourceScale.current ?? (window.devicePixelRatio || 1)); setViewport({ width: window.innerWidth, height: window.innerHeight }); }; window.addEventListener("resize", resize);
     return () => { document.body.classList.remove("screenshot-body"); window.removeEventListener("resize", resize); qrGeneration.current++; qrPending.current = null; if (hoverTimer.current) clearTimeout(hoverTimer.current); listeners.forEach(listener => void listener.then(unlisten => unlisten())); };
   }, [start, reset]);
-  useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(null), toast.error ? 3500 : 1800); return () => clearTimeout(timer); }, [toast]);
   useEffect(() => { setToolbarPoint(null); }, [selection?.x, selection?.y, selection?.width, selection?.height]);
   useLayoutEffect(() => {
     const canvas = workRef.current, source = bgRef.current;
@@ -361,6 +361,6 @@ export function ScreenshotWindow() {
     </div>}
     {qrOverlay && selection && qrCodes.map((code, index) => <button key={index} className="shot-qr-target" aria-label={`打开二维码${index + 1}`} style={{ left: css(selection.x + code.x + code.width / 2) + offset.x - 20, top: css(selection.y + code.y + code.height / 2) + offset.y - 20 }} onPointerDown={event => event.stopPropagation()} onClick={() => void openQr(code)}><ArrowRight size={22} /></button>)}
     {showMagnifier && pointerCss && pixel && <div className="shot-magnifier" style={{ left: clamp(pointerCss.x + 20 + 136 > bounds.x + bounds.width ? pointerCss.x - 156 : pointerCss.x + 20, bounds.x, Math.max(bounds.x, bounds.x + bounds.width - 136)), top: clamp(pointerCss.y + 214 > bounds.y + bounds.height ? pointerCss.y - 214 : pointerCss.y + 20, bounds.y, Math.max(bounds.y, bounds.y + bounds.height - 194)) }} aria-hidden="true"><canvas ref={magnifierRef} /><div className="shot-magnifier-info"><span>{pixel.x}, {pixel.y}</span><span><i className="shot-magnifier-swatch" style={{ background: hex(pixel.red, pixel.green, pixel.blue) }} />{colorFormat === "hex" ? hex(pixel.red, pixel.green, pixel.blue) : `${pixel.red}, ${pixel.green}, ${pixel.blue}`}</span><span className="shot-magnifier-hint">Shift 切换格式 · Q 复制</span></div></div>}
-    {toast && <div className="shot-toast" role={toast.error ? "alert" : "status"} data-error={toast.error} style={{ left: bounds.x + bounds.width / 2, top: bounds.y + 24 }}>{toast.text}</div>}
+    <StatusToast status={toast} onClose={() => setToast(null)} style={{ left: bounds.x + bounds.width / 2, top: bounds.y + 24, bottom: "auto", maxWidth: Math.min(480, bounds.width - 40) }} />
   </div>;
 }

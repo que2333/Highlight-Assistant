@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { PhysicalSize, getCurrentWindow } from "@tauri-apps/api/window";
 import { Copy, Download, Pencil, X, type LucideIcon } from "lucide-react";
 import { api } from "../lib/tauri";
+import { StatusToast } from "../components/StatusToast";
 
 const MIN_SCALE = 0.2;
 const MAX_SCALE = 4;
@@ -25,7 +26,7 @@ export function PinWindow() {
   }, []);
 
   const save = useCallback(() => {
-    void api.savePin().then((path) => { if (path) setToast({ text: `已保存：${path}`, title: path }); }).catch((error) => setToast({ text: String(error), error: true }));
+    void api.savePin().then((path) => { if (path) setToast({ text: "图片已保存", title: path }); }).catch((error) => setToast({ text: String(error), error: true }));
   }, []);
 
   useEffect(() => {
@@ -63,12 +64,6 @@ export function PinWindow() {
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, [close, copy, save]);
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), toast.error ? 3200 : 1800);
-    return () => clearTimeout(timer);
-  }, [toast]);
 
   useEffect(() => {
     if (zoom === null) return;
@@ -117,6 +112,6 @@ export function PinWindow() {
       {action("关闭 Esc", X, close)}
     </div>}
     {zoom !== null && <span className="pin-zoom" role="status">{Math.round(zoom * 100)}%</span>}
-    {toast && <span className="pin-toast" role={toast.error ? "alert" : "status"} data-error={toast.error} title={toast.title}>{toast.text}</span>}
+    <StatusToast status={toast} onClose={() => setToast(null)} style={{ top: 6, bottom: "auto", maxWidth: "calc(100vw - 12px)" }} />
   </div>;
 }

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PhysicalPosition, PhysicalSize, currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
-import { CircleCheck, CircleX, X } from "lucide-react";
+import { X } from "lucide-react";
 import { api, type WrapModel } from "../lib/tauri";
+import { AppIcon } from "../components/AppIcon";
+import { StatusToast } from "../components/StatusToast";
 
 const TOAST = { width: 340, height: 52 };
 
@@ -61,14 +63,12 @@ export function ChooseWrapWindow() {
     }
   };
 
-  if (toast && busy) return <div className="wrap-toast" data-error={toast.error} role={toast.error ? "alert" : "status"}>
-    {toast.error ? <CircleX size={18} /> : <CircleCheck size={18} />}<span>{toast.text}</span>
-  </div>;
+  if (toast && busy) return <StatusToast status={toast} inline />;
 
   return <div className="wrap-chooser">
-    <header className="wrap-header" data-tauri-drag-region>
-      <span className="wrap-title" data-tauri-drag-region>点击选择模型</span>
-      <button type="button" className="wrap-close" aria-label="关闭" title="关闭" onClick={close}><X size={20} strokeWidth={1.8} /></button>
+    <header className="window-header" data-tauri-drag-region>
+      <div className="window-title" data-tauri-drag-region><AppIcon size={20} /><span>带壳截图 · 选择模型</span></div>
+      <div className="window-buttons"><button type="button" className="cs-icon-button danger" aria-label="关闭" title="关闭" onClick={close}><X size={13} /></button></div>
     </header>
     <div className="wrap-content">
       <div className="wrap-grid">
@@ -78,6 +78,6 @@ export function ChooseWrapWindow() {
         </button>)}
       </div>
     </div>
-    {toast && <span className="wrap-inline-toast" role="alert">{toast.text}</span>}
+    <StatusToast status={toast} onClose={() => setToast(null)} />
   </div>;
 }

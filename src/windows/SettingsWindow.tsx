@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
-import { ArrowDown, ArrowUp, Check, ChevronRight, GripVertical, Pencil, Plus, RotateCcw, Settings2, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, GripVertical, Pencil, Plus, RotateCcw, Settings2, Trash2, X } from "lucide-react";
 import { api, type AppSettings, type CustomAction } from "../lib/tauri";
 import { DEFAULT_ACTION_ORDER, getActions, normalizeSettings } from "../lib/selection";
 import { Help, Modal, RadioOptions, SettingGroup, SettingRow, Switch } from "../components/SettingsPrimitives";
@@ -9,6 +9,8 @@ import { ActionDialog, FilterDialog, ProviderDialog, ShortcutDialog } from "../c
 import { SelectionToolbar } from "../components/SelectionToolbar";
 import { ReasoningControl } from "../components/ReasoningControl";
 import { ScreenshotSettings } from "../components/ScreenshotSettings";
+import { StatusToast } from "../components/StatusToast";
+import { SettingsQueue } from "../lib/settingsQueue";
 
 type Dialog = "providers" | "filter" | "action" | "search" | "reset" | "quick-shortcut" | "selection-shortcut" | "screenshot-shortcut" | "scroll-shortcut" | "models" | null;
 const SHORTCUT_DIALOGS = {
@@ -27,10 +29,8 @@ function OpacityControl({ value, onCommit }: { value: number; onCommit: (value: 
 
 export function SettingsWindow() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const current = useRef<AppSettings | null>(null);
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
-  const revision = useRef(0);
-  const pending = useRef(0);
+  const queue = useRef<SettingsQueue<AppSettings> | null>(null);
+  if (!queue.current) queue.current = new SettingsQueue(async value => normalizeSettings(await api.saveSettings(value)), setSettings, api.getSettings);
   const [platform, setPlatform] = useState("windows");
   const [version, setVersion] = useState("");
   const [status, setStatus] = useState<{ text: string; error?: boolean; warning?: boolean } | null>(null);
@@ -41,31 +41,19 @@ export function SettingsWindow() {
   const [dropId, setDropId] = useState<string | null>(null);
   const [searchUrl, setSearchUrl] = useState("");
   const [trusted, setTrusted] = useState(true);
-  const apply = (value: AppSettings) => { const normalized = normalizeSettings(value); current.current = normalized; setSettings(normalized); };
+  const apply = (value: AppSettings) => queue.current!.replace(normalizeSettings(value));
 
-  const commit = useCallback((patch: Partial<AppSettings>): Promise<boolean> => {
-    if (!current.current) return Promise.resolve(false);
-    const next = { ...current.current, ...patch };
-    current.current = next; setSettings(next);
-    const ownRevision = ++revision.current;
-    pending.current++;
-    const result = queue.current.then(async () => {
-      try {
-        const saved = await api.saveSettings(next);
-        if (ownRevision === revision.current) apply(saved);
-        const warning = await api.getStartupWarning().catch(() => null);
-        setStatus({ text: warning ?? "设置已保存", warning: !!warning });
-        return true;
-      } catch (error) {
-        setStatus({ text: `保存失败：${String(error)}`, error: true });
-        if (ownRevision === revision.current) {
-          try { apply(await api.getSettings()); } catch { setStatus({ text: "无法读取已保存设置，请重新打开设置窗口。", error: true }); }
-        }
-        return false;
-      } finally { pending.current--; }
-    });
-    queue.current = result;
-    return result;
+  const commit = useCallback(async (patch: Partial<AppSettings>, onError?: (message: string) => void): Promise<boolean> => {
+    try {
+      await queue.current!.commit(patch);
+      setStatus({ text: "设置已保存" });
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (onError) { setStatus(null); onError(message); }
+      else setStatus({ text: `保存失败：${message}`, error: true });
+      return false;
+    }
   }, []);
 
   const checkUpdate = useCallback(() => {
@@ -84,13 +72,12 @@ export function SettingsWindow() {
       if (os === "macos") void api.checkAccessibility(false).then(setTrusted);
     }).catch((error) => setLoadingError(String(error)));
     const listeners = [
-      listen<AppSettings>("settings:updated", (event) => { if (!pending.current) apply(event.payload); }),
+      listen<AppSettings>("settings:updated", (event) => { if (!queue.current!.isSaving) apply(event.payload); }),
       listen("updater:check", () => void checkUpdate()),
       listen<boolean>("accessibility:granted", (event) => setTrusted(event.payload)),
     ];
     return () => { listeners.forEach((listener) => void listener.then((unlisten) => unlisten())); };
   }, [checkUpdate]);
-  useEffect(() => { if (!status || status.error || status.warning) return; const timer = setTimeout(() => setStatus(null), 1800); return () => clearTimeout(timer); }, [status]);
   useEffect(() => {
     if (platform !== "macos" || trusted) return;
     const focus = () => void api.checkAccessibility(false).then(setTrusted);
@@ -171,11 +158,11 @@ export function SettingsWindow() {
     </SettingGroup>
     <footer className="settings-footnote"><span>划词助手</span><span>设置自动保存</span></footer>
   </div>
-  {status && <div className="settings-status" role={status.error || status.warning ? "alert" : "status"} data-error={status.error} data-warning={status.warning}>{!status.error && !status.warning && <Check size={14} className="settings-status-success" />}<span>{status.text}</span><button className="cs-icon-button" aria-label="关闭提示" onClick={() => setStatus(null)}><X size={12} /></button></div>}
+  <StatusToast status={status} onClose={() => setStatus(null)} />
   {dialog === "providers" && <ProviderDialog settings={settings} onSave={commit} onClose={() => setDialog(null)} />}
   {dialog === "filter" && settings.selectionFilterMode !== "off" && <FilterDialog mode={settings.selectionFilterMode} values={settings[settings.selectionFilterMode]} onSave={(values) => commit({ [settings.selectionFilterMode]: values })} onClose={() => setDialog(null)} />}
   {dialog === "action" && <ActionDialog action={editingAction} settings={settings} onClose={() => setDialog(null)} onSave={(action) => commit({ customActions: [...settings.customActions.filter((item) => item.id !== action.id), action], selectionActionOrder: settings.selectionActionOrder.includes(action.id) ? settings.selectionActionOrder : [...settings.selectionActionOrder, action.id] })} />}
-  {dialog && dialog in SHORTCUT_DIALOGS && (() => { const item = SHORTCUT_DIALOGS[dialog as keyof typeof SHORTCUT_DIALOGS]; return <ShortcutDialog title={item.title} value={settings[item.key]} onSave={(value) => commit({ [item.key]: value })} onClose={() => setDialog(null)} />; })()}
+  {dialog && dialog in SHORTCUT_DIALOGS && (() => { const item = SHORTCUT_DIALOGS[dialog as keyof typeof SHORTCUT_DIALOGS]; return <ShortcutDialog title={item.title} value={settings[item.key]} onSave={(value, onError) => commit({ [item.key]: value }, onError)} onClose={() => setDialog(null)} />; })()}
   {dialog === "search" && <Modal title="搜索设置" onClose={() => setDialog(null)} footer={<><button className="cs-button" onClick={() => setDialog(null)}>取消</button><button className="cs-button cs-button-primary" disabled={!/^https?:\/\//.test(searchUrl) || !searchUrl.includes("{{text}}") } onClick={() => void commit({ searchUrl }).then((saved) => { if (saved) setDialog(null); })}>确定</button></>}><label className="cs-field">搜索地址<input className="cs-input" value={searchUrl} onChange={(event) => setSearchUrl(event.target.value)} /><span className="cs-field-hint">使用 HTTP(S) 地址，并以 {"{{text}}"} 代表搜索关键词。</span></label></Modal>}
   {dialog === "reset" && <Modal title="重置功能" onClose={() => setDialog(null)} footer={<><button className="cs-button" onClick={() => setDialog(null)}>取消</button><button className="cs-button cs-button-primary" onClick={() => void commit({ selectionActions: ["explain", "translate", "search", "copy"], selectionActionOrder: DEFAULT_ACTION_ORDER, customActions: [] }).then((saved) => { if (saved) setDialog(null); })}>重置</button></>}><p>恢复默认功能与顺序，并删除所有自定义功能？模型服务和其他设置会保留。</p></Modal>}
   {dialog === "models" && <Modal title="模型设置" onClose={() => setDialog(null)}><div className="cs-fields"><SettingRow title="目标语言"><select className="cs-select" aria-label="默认目标语言" value={settings.translateTargetLang} onChange={(event) => void commit({ translateTargetLang: event.target.value })}><option value="zh-CN">中文（简体）</option><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option><option value="fr">法语</option></select></SettingRow>{effortSelect("translateReasoningEffort", "翻译思考强度")}{effortSelect("explainReasoningEffort", "其他功能思考强度")}{effortSelect("quickAskReasoningEffort", "快捷问答思考强度")}<SettingRow title="显示思考过程"><Switch label="显示思考过程" checked={settings.showReasoning} onChange={(value) => void commit({ showReasoning: value })} /></SettingRow></div></Modal>}

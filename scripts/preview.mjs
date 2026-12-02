@@ -19,7 +19,7 @@ let settings = {
   rememberWindowSize: false, autoClose: true, autoPin: true, quickAskPinned: null, windowOpacity: 100,
   selectionActionOrder: ["explain", "translate", "summarize", "search", "copy", "quote", "polish", "ask"],
   customActions: [], translateProviderId: "", searchUrl: "https://www.bing.com/search?q={{text}}",
-  screenshotShortcut: "Alt+Z", screenshotHideWindows: true, screenshotSaveDir: ""
+  screenshotShortcut: "Alt+Z", scrollScreenshotShortcut: "Alt+C", screenshotHideWindows: true, screenshotSaveDir: ""
 };
 const cancelled = new Set();
 const backslash = String.fromCharCode(92);
@@ -106,12 +106,21 @@ mockIPC(async (command, payload = {}) => {
     case "action_window_ready": return structuredClone(actionContext);
     case "get_startup_warning": return null;
     case "plugin:app|version": return ${JSON.stringify(version)};
-    case "save_app_settings":
-      if (payload.newSettings.quickAskShortcut === payload.newSettings.selectionShortcut) throw new Error("取词快捷键不能与快捷问答快捷键相同");
-      if (payload.newSettings.screenshotShortcut && [payload.newSettings.quickAskShortcut, payload.newSettings.selectionShortcut].some((value) => value.trim().toLowerCase() === payload.newSettings.screenshotShortcut.toLowerCase())) throw new Error("截图快捷键不能与快捷问答或取词快捷键相同");
+    case "save_app_settings": {
+      const next = payload.newSettings;
+      const bindings = [["快捷问答", next.quickAskShortcut], ...(next.selectionEnabled && next.selectionTriggerMode === "shortcut" ? [["取词", next.selectionShortcut]] : []), ["截图", next.screenshotShortcut], ["长截图", next.scrollScreenshotShortcut]];
+      const used = new Map();
+      for (const [label, key] of bindings) {
+        if (!key) continue;
+        const normalized = key.trim().toLowerCase();
+        if (used.has(normalized)) throw new Error(label + "快捷键与" + used.get(normalized) + "快捷键相同，请换一个组合键。");
+        used.set(normalized, label);
+      }
+      if (new URLSearchParams(location.search).get("shortcutConflict") === "1" && next.screenshotShortcut !== settings.screenshotShortcut && next.screenshotShortcut === "Ctrl+Alt+F8") throw new Error("无法使用「Ctrl+Alt+F8」作为截图快捷键，可能已被其他应用占用或被系统保留。请换一个组合键。");
       if (payload.newSettings.screenshotSaveDir && !/^([a-zA-Z]:|[/]|[\\\\]{2})/.test(payload.newSettings.screenshotSaveDir)) throw new Error("截图保存位置必须是完整的文件夹路径");
       settings = { ...structuredClone(payload.newSettings), quickAskPinned: settings.quickAskPinned };
       await emit("settings:updated", structuredClone(settings)); return structuredClone(settings);
+    }
     case "set_quick_ask_pinned": settings.quickAskPinned = payload.pinned; return;
     case "set_action_pinned": if (actionContext) actionContext.pinned = payload.pinned; return;
     case "set_shortcut_recording": case "resize_toolbar": return;
@@ -166,7 +175,7 @@ const description = document.createElement("span");
 description.textContent = "界面预览 · AI 为固定演示，设置仅本页暂存；系统功能需桌面版";
 notice.append(description);
 const navigation = document.createElement("span"); navigation.style.cssText = "display:flex;gap:14px;white-space:nowrap";
-for (const [route, label] of [["settings", "设置"], ["action", "结果窗口"], ["quick-ask", "快捷问答"], ["toolbar", "工具栏"], ["screenshot", "截图"], ["pin", "贴图"]]) {
+for (const [route, label] of [["settings", "设置"], ["action", "结果窗口"], ["quick-ask", "快捷问答"], ["toolbar", "工具栏"], ["screenshot", "截图"], ["screenshots", "我的图片"], ["pin", "贴图"]]) {
   const link = document.createElement("a"); link.href = "#/" + route; link.textContent = label;
   if (route === "screenshot") link.addEventListener("click", (event) => {
     if (location.hash !== "#/screenshot") return;

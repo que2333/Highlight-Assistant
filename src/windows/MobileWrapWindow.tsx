@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouse
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Check, Download, X } from "lucide-react";
 import { api, type WrapModel } from "../lib/tauri";
+import { StatusToast } from "../components/StatusToast";
 
 export function MobileWrapWindow() {
   const startedRef = useRef(false);
@@ -42,7 +43,7 @@ export function MobileWrapWindow() {
     try {
       const path = await api.captureMobileWrap(action);
       if (action === "copy") { close(); return; }
-      setToast({ text: "已保存", title: path ?? undefined });
+      if (path) setToast({ text: "图片已保存", title: path });
     } catch (error) {
       setToast({ text: String(error), error: true });
     } finally {
@@ -60,12 +61,6 @@ export function MobileWrapWindow() {
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, [close, capture]);
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), toast.error ? 3000 : 1800);
-    return () => clearTimeout(timer);
-  }, [toast]);
 
   const onMouseDown = (event: ReactMouseEvent) => {
     pressRef.current = null;
@@ -103,7 +98,7 @@ export function MobileWrapWindow() {
         <button type="button" className="mwrap-action" title="关闭 Esc" aria-label="关闭" onClick={close}><X size={18} strokeWidth={1.8} /></button>
         <button type="button" className="mwrap-action" data-primary="true" title="复制 Enter" aria-label="复制" disabled={busy} onClick={() => void capture("copy")}><Check size={18} strokeWidth={2} /></button>
       </div>
-      {toast && <span className="mwrap-toast" role={toast.error ? "alert" : "status"} data-error={toast.error} title={toast.title}>{toast.text}</span>}
+      <StatusToast status={toast} onClose={() => setToast(null)} style={{ position: "absolute", top: "50%", bottom: "auto", transform: "translate(-50%, -50%)", maxWidth: "90%" }} />
     </div>}
   </div>;
 }

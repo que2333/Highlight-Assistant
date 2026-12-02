@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { Check, Download, LoaderCircle, Pause, Play, X } from "lucide-react";
 import { api, type CaptureSession, type ScreenRect } from "../lib/tauri";
+import { StatusToast } from "../components/StatusToast";
 import { HANDLES, clamp, contains, handlePoint, monitorAt, moveRect, placeToolbar, rectFromPoints, resizeRect, windowAt, type Handle, type Point } from "../lib/screenshot";
 
 const MASK = "#0000004d";
@@ -114,12 +115,6 @@ export function CaptureWindow() {
   }, [session, reset]);
 
   const showNotice = useCallback((text: string, error = false) => setNotice({ text, error }), []);
-
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), 3000);
-    return () => clearTimeout(timer);
-  }, [notice]);
 
   const refreshPreview = useCallback(async () => {
     if (!session) return;
@@ -359,7 +354,6 @@ export function CaptureWindow() {
       <canvas ref={previewCanvasRef} style={{ width: previewWidth, height: previewHeight }} />
       {preview && <span className="cap-preview-size">{total.width} × {total.height}</span>}
     </div>
-    {notice && <span className="cap-tip cap-notice" role={notice.error ? "alert" : "status"} data-error={notice.error}
-      style={shown ? { left: shown.x + shown.width / 2, top: clamp(shown.y + shown.height / 2, bounds.y + 20, bounds.y + bounds.height - 40) } : undefined}>{notice.text}</span>}
+    <StatusToast status={notice} onClose={() => setNotice(null)} style={{ top: shown ? clamp(shown.y + shown.height / 2, bounds.y + 30, bounds.y + bounds.height - 40) : "50%", bottom: "auto", left: shown ? shown.x + shown.width / 2 : bounds.x + bounds.width / 2, transform: "translate(-50%, -50%)", maxWidth: Math.min(480, bounds.width - 40) }} />
   </div>;
 }

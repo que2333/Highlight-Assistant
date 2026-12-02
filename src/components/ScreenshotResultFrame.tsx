@@ -6,8 +6,8 @@ export function ScreenshotResultFrame({ title, onClose, children, scrollRef, onS
   title: string; onClose: () => void; children: ReactNode;
   scrollRef?: RefObject<HTMLDivElement | null>; onScroll?: UIEventHandler<HTMLDivElement>;
 }) {
-  return <div className="xw-result-window">
-    <header className="xw-result-header" data-tauri-drag-region><span data-tauri-drag-region><AppIcon size={24} />{title}</span><button aria-label="关闭窗口" onClick={onClose}><X size={18} /></button></header>
-    <div className="xw-result-content" ref={scrollRef} onScroll={onScroll}>{children}</div>
+  return <div className="window-frame">
+    <header className="window-header" data-tauri-drag-region><div className="window-title" data-tauri-drag-region><AppIcon size={20} /><span>{title}</span></div><div className="window-buttons"><button className="cs-icon-button danger" aria-label="关闭窗口" onClick={onClose}><X size={13} /></button></div></header>
+    <div className="window-content" ref={scrollRef} onScroll={onScroll}>{children}</div>
   </div>;
 }
