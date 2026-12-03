@@ -178,6 +178,7 @@ export function createRequestId(): string {
 
 export const api = {
   lazyWindowReady: () => invoke<void>("lazy_window_ready"),
+  trayMenuAction: (action: "ask" | "screenshot" | "images" | "settings" | "quit") => invoke<void>("tray_menu_action", { action }),
   finishSettingsClose: () => invoke<void>("finish_settings_close"),
   getPlatform: () => invoke<string>("get_platform"),
   checkForUpdates: () => invoke<UpdateInfo>("check_for_updates"),

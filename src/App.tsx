@@ -12,6 +12,7 @@ const ChooseWrapWindow = lazy(() => import("./windows/ChooseWrapWindow").then(mo
 const MobileWrapWindow = lazy(() => import("./windows/MobileWrapWindow").then(module => ({ default: module.MobileWrapWindow })));
 const QrResultWindow = lazy(() => import("./windows/QrResultWindow").then(module => ({ default: module.QrResultWindow })));
 const ScreenshotLibraryWindow = lazy(() => import("./windows/ScreenshotLibraryWindow").then(module => ({ default: module.ScreenshotLibraryWindow })));
+const TrayMenuWindow = lazy(() => import("./windows/TrayMenuWindow").then(module => ({ default: module.TrayMenuWindow })));
 
 function getRoute(): string {
   return window.location.hash.replace(/^#/, "") || "/settings";
@@ -31,6 +32,8 @@ function WindowRoute() {
   }, []);
 
   switch (route) {
+    case "/tray-menu":
+      return <TrayMenuWindow />;
     case "/screenshots":
       return <AppWindow title="我的图片"><ScreenshotLibraryWindow /></AppWindow>;
     case "/qrcode":

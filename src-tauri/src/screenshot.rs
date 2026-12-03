@@ -772,6 +772,7 @@ pub fn start_screenshot(app: AppHandle, kind: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn open_screenshot_library(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("screenshot-library") {
+        window.unminimize().map_err(|error| error.to_string())?;
         window.show().map_err(|error| error.to_string())?;
         return window.set_focus().map_err(|error| error.to_string());
     }

@@ -116,6 +116,12 @@ mockIPC(async (command, payload = {}) => {
     case "get_action_image": return actionContext?.image ?? null;
     case "lazy_window_ready":
     case "action_window_presented": return;
+    case "tray_menu_action": {
+      const routes = { ask: "/quick-ask", screenshot: "/screenshot", images: "/screenshots", settings: "/settings" };
+      if (routes[payload.action]) location.hash = routes[payload.action];
+      else if (payload.action === "quit") document.getElementById("root").hidden = true;
+      return;
+    }
     case "get_startup_warning": return null;
     case "check_for_updates": {
       const mode = new URLSearchParams(location.search).get("updatePreview") ?? "new";
@@ -168,7 +174,14 @@ mockIPC(async (command, payload = {}) => {
     case "open_qr_result": location.hash = "/qrcode"; return;
     case "start_screenshot": shot = null; location.hash = "/screenshot"; if (payload.kind !== "screenshot") throw new Error("长截图和设备壳需在桌面版验证"); return;
     case "open_screenshot_library": location.hash = "/screenshots"; return;
-    case "list_screenshot_library": return [];
+    case "list_screenshot_library": return new URLSearchParams(location.search).has("libraryPreview") ? [0, 1, 2].map(index => ({ path: "preview-image-" + index, created: Math.floor(Date.now() / 1000) - index * 86400, width: 880, height: 800 })) : [];
+    case "get_screenshot_thumbnail": return "/docs/qa/baseline/settings.jpg";
+    case "open_library_image": {
+      if (new URLSearchParams(location.search).get("copyPreview") === "error" && payload.action === "copy") throw new Error("复制图片失败，请重试");
+      if (payload.action === "edit") location.hash = "/screenshot";
+      if (payload.action === "pin") location.hash = "/pin";
+      return;
+    }
     case "clear_screenshot_library": return;
     case "choose_screenshot_folder": return defaultShotDir;
     case "set_translate_target": settings.translateTargetLang = payload.language; return;
@@ -208,7 +221,7 @@ for (const [route, label] of [["settings", "设置"], ["action", "结果窗口"]
 notice.append(navigation); document.body.prepend(notice);
 const fit = () => {
   mockCurrentWindow();
-  const target = document.getElementById("root"); target.style.height = "calc(100% - " + notice.getBoundingClientRect().height + "px)";
+  const target = document.getElementById("root"); target.style.width = ""; target.style.height = "calc(100% - " + notice.getBoundingClientRect().height + "px)";
   const floating = location.hash !== "#/settings" && location.hash !== "";
   const expanded = new URLSearchParams(location.search).get("layout") === "full";
   const sized = floating && !expanded && location.hash !== "#/toolbar" && location.hash !== "#/screenshot";
@@ -219,6 +232,7 @@ const fit = () => {
   target.style.boxShadow = location.hash === "#/pin" ? "0 4px 16px rgb(0 0 0 / 0.18)" : "";
   target.style.transform = location.hash === "#/pin" ? "translateZ(0)" : "";
   document.body.style.background = floating ? "var(--surface-subtle)" : "var(--surface)";
+  if (location.hash === "#/tray-menu") { target.style.width = "208px"; target.style.height = "220px"; target.style.margin = "24px auto"; document.body.style.background = "var(--surface-subtle)"; }
 };
 window.addEventListener("hashchange", () => { fit(); setTimeout(seed, 180); });
 window.addEventListener("resize", fit);

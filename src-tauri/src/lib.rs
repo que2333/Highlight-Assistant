@@ -11,6 +11,7 @@ mod selection;
 mod wrap;
 mod updates;
 mod window_lifecycle;
+mod tray_menu;
 
 use ai::{AiManager, ChatMessage};
 use action_windows::{ActionOpenPayload, ActionWindows};
@@ -19,7 +20,6 @@ use parking_lot::Mutex;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
-    menu::{IsMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, State, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
@@ -34,22 +34,7 @@ pub struct AppState {
     pub quick_ask_pinned: AtomicBool,
     pub shortcut_recording: AtomicBool,
     pub quick_ask_session_id: Mutex<String>,
-    pub tray_toggle_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pub startup_warning: Mutex<Option<String>>,
-}
-
-fn tray_selection_label(enabled: bool) -> &'static str {
-    if enabled {
-        "✓ 划词悬浮条：已开启（点击关闭）"
-    } else {
-        "○ 划词悬浮条：已关闭（点击开启）"
-    }
-}
-
-fn sync_tray_selection_label(state: &AppState, enabled: bool) {
-    if let Some(item) = state.tray_toggle_item.lock().as_ref() {
-        let _ = item.set_text(tray_selection_label(enabled));
-    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -131,7 +116,6 @@ fn save_app_settings(
     selection::update_whitelist(new_settings.whitelist.clone());
     selection::update_filter_mode(&new_settings.selection_filter_mode);
     selection::update_trigger_mode(&new_settings.selection_trigger_mode);
-    sync_tray_selection_label(&state, new_settings.selection_enabled);
     if new_settings.auto_pin != old_settings.auto_pin {
         let labels = state.action_windows.lock().labels();
         for label in labels {
@@ -202,7 +186,6 @@ fn set_selection_enabled(
     let _ = app.global_shortcut().unregister(s.selection_shortcut.as_str());
     register_selection_shortcut(&app, &s)?;
     selection::set_enabled(enabled, enabled);
-    sync_tray_selection_label(&state, enabled);
     save_settings(&s)?;
     *state.settings.lock() = s.clone();
     let _ = app.emit("settings:updated", &s);
@@ -814,72 +797,35 @@ fn register_selection_shortcut(app: &AppHandle, settings: &AppSettings) -> Resul
     }).map_err(|error| shortcut_error(shortcuts::Kind::Selection, shortcut, error))
 }
 
-fn setup_tray(app: &AppHandle, initial_selection_enabled: bool) -> tauri::Result<()> {
-    let ask_item = MenuItem::with_id(app, "tray_quick_ask", "打开弹窗助手 (Quick Ask)", true, None::<&str>)?;
-    let screenshot_item = MenuItem::with_id(app, "tray_screenshot", "截图", true, None::<&str>)?;
-    let scroll_item = MenuItem::with_id(app, "tray_scroll_screenshot", "长截图", true, None::<&str>)?;
-    let wrap_item = MenuItem::with_id(app, "tray_wrap_screenshot", "带壳截图", true, None::<&str>)?;
-    let toggle_sel_item = MenuItem::with_id(
-        app,
-        "tray_toggle_selection",
-        tray_selection_label(initial_selection_enabled),
-        true,
-        None::<&str>,
-    )?;
-    let settings_item = MenuItem::with_id(app, "tray_settings", "偏好设置...", true, None::<&str>)?;
-    let update_item = MenuItem::with_id(app, "tray_check_update", "查看发布版本...", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "tray_quit", "退出划词助手", true, None::<&str>)?;
-
-    *app.state::<AppState>().tray_toggle_item.lock() = Some(toggle_sel_item.clone());
-
-    let mut items: Vec<&dyn IsMenuItem<tauri::Wry>> = vec![&ask_item];
-    if cfg!(target_os = "windows") {
-        items.extend([&screenshot_item as &dyn IsMenuItem<tauri::Wry>, &scroll_item, &wrap_item]);
-    }
-    items.extend([&toggle_sel_item as &dyn IsMenuItem<tauri::Wry>, &settings_item, &update_item, &quit_item]);
-    let menu = Menu::with_items(app, &items)?;
-
+fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id("main-tray")
-        .menu(&menu)
-        .tooltip("划词助手 — 轻量划词与桌面 AI 助手")
+        .tooltip("划词助手")
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "tray_quick_ask" => toggle_quick_ask_window(app, None),
-            // Wait for the tray menu to fade out so it is not captured.
-            "tray_screenshot" => screenshot::trigger(app, 250),
-            "tray_scroll_screenshot" => region::trigger(app, None, 250),
-            "tray_wrap_screenshot" => wrap::open_chooser(app, 0),
-            "tray_toggle_selection" => {
-                let state = app.state::<AppState>();
-                let mut s = state.settings.lock().clone();
-                s.selection_enabled = !s.selection_enabled;
-                s.auto_popup_on_select = s.selection_enabled;
-                let _ = app.global_shortcut().unregister(s.selection_shortcut.as_str());
-                if let Err(error) = register_selection_shortcut(app, &s) { eprintln!("[划词助手] {error}"); }
-                selection::set_enabled(s.selection_enabled, s.auto_popup_on_select);
-                sync_tray_selection_label(&state, s.selection_enabled);
-                let _ = save_settings(&s);
-                *state.settings.lock() = s.clone();
-                let _ = app.emit("settings:updated", &s);
-            }
-            "tray_settings" => show_settings_window(app),
-            "tray_check_update" => {
-                app.state::<window_lifecycle::WindowLifecycle>().update_pending.store(true, Ordering::SeqCst);
-                show_settings_window(app);
-            }
-            "tray_quit" => app.exit(0),
-            _ => {}
-        })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                toggle_quick_ask_window(tray.app_handle(), None);
+            match event {
+                TrayIconEvent::Enter { .. } if cfg!(target_os = "windows") => window_lifecycle::prepare(tray.app_handle(), tray_menu::LABEL),
+                TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => {
+                    tray_menu::dismiss(tray.app_handle());
+                    toggle_quick_ask_window(tray.app_handle(), None);
+                }
+                TrayIconEvent::Click { button: MouseButton::Right, button_state: MouseButtonState::Up, position, .. } if cfg!(target_os = "windows") => {
+                    tray_menu::open(tray.app_handle(), position);
+                }
+                _ => {}
             }
         });
+    // Platforms without custom tray event support retain the same five native actions.
+    #[cfg(not(target_os = "windows"))]
+    {
+        use tauri::menu::{IsMenuItem, Menu, MenuItem};
+        let entries = [("ask", "打开助手"), ("screenshot", "截图"), ("images", "我的图片"), ("settings", "设置"), ("quit", "退出")];
+        let items = entries.iter().map(|(id, label)| MenuItem::with_id(app, *id, *label, *id != "screenshot", None::<&str>)).collect::<tauri::Result<Vec<_>>>()?;
+        let refs: Vec<&dyn IsMenuItem<tauri::Wry>> = items.iter().map(|item| item as &dyn IsMenuItem<tauri::Wry>).collect();
+        builder = builder.menu(&Menu::with_items(app, &refs)?).on_menu_event(|app, event| {
+            let handle = app.clone(); let action = event.id.as_ref().to_string();
+            tauri::async_runtime::spawn(async move { if let Err(error) = tray_menu::run(&handle, &action).await { eprintln!("[tray-menu] {error}"); } });
+        });
+    }
 
     if let Some(icon) = app.default_window_icon().cloned() {
         builder = builder.icon(icon);
@@ -910,7 +856,6 @@ pub fn run() {
             quick_ask_pinned: AtomicBool::new(initial_settings.quick_ask_is_pinned()),
             shortcut_recording: AtomicBool::new(false),
             quick_ask_session_id: Mutex::new(format!("ses_highlight_ask_{}", Uuid::new_v4())),
-            tray_toggle_item: Mutex::new(None),
             startup_warning: Mutex::new(None),
         })
         .manage(screenshot::ScreenshotState::default())
@@ -918,6 +863,7 @@ pub fn run() {
         .manage(scroll::ScrollState::default())
         .manage(wrap::WrapState::default())
         .manage(window_lifecycle::WindowLifecycle::default())
+        .manage(tray_menu::TrayMenuState::default())
         .setup(move |app| {
             let handle = app.handle().clone();
 
@@ -927,7 +873,7 @@ pub fn run() {
                 let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
 
-            setup_tray(&handle, initial_settings.selection_enabled)?;
+            setup_tray(&handle)?;
 
             resume_shortcuts(&handle, &initial_settings);
 
@@ -999,6 +945,7 @@ pub fn run() {
             open_external,
             open_settings,
             toggle_quick_ask_cmd,
+            tray_menu::tray_menu_action,
             trigger_selection_action,
             run_selection_ai,
             set_translate_target,

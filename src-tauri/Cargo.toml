@@ -1,6 +1,6 @@
 [package]
 name = "liteask"
-version = "0.4.5"
+version = "0.4.6"
 description = "Lightweight AI selection assistant and Quick Ask popup"
 authors = ["LiteAsk"]
 edition = "2021"

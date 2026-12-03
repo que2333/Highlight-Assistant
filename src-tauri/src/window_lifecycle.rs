@@ -1,7 +1,7 @@
 use crate::{selection, AppState};
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
@@ -83,6 +83,15 @@ impl Registry {
             true
         } else { false }
     }
+
+    fn should_release_menu(&mut self, now: Instant, visible: bool) -> bool {
+        let Some(entry) = self.entries.get_mut(crate::tray_menu::LABEL) else { return false; };
+        if visible || entry.pending || entry.closing || !entry.built || !entry.ready { entry.hidden_since = None; return false; }
+        let hidden = *entry.hidden_since.get_or_insert(now);
+        if now.duration_since(hidden) < IDLE_DELAY { return false; }
+        entry.closing = true;
+        true
+    }
 }
 
 #[derive(Default)]
@@ -90,7 +99,6 @@ pub struct WindowLifecycle {
     registry: Mutex<Registry>,
     overlay_creation: tokio::sync::Mutex<()>,
     pub quick_ask_seed: Mutex<Option<String>>,
-    pub update_pending: AtomicBool,
 }
 
 pub async fn overlay(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
@@ -155,7 +163,7 @@ fn create(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
         .map_err(|error| format!("无法打开窗口：{error}"))?;
     if label == crate::region::LABEL { crate::region::configure_overlay(app, &window); }
     if label == crate::screenshot::OVERLAY_LABEL { crate::screenshot::configure_overlay(app, &window); }
-    if label == "toolbar" || label == "quick-ask" {
+    if label == "toolbar" || label == "quick-ask" || label == crate::tray_menu::LABEL {
         selection::configure_floating_window(&window, label == "toolbar");
     }
     if label == "settings" {
@@ -165,6 +173,10 @@ fn create(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
     let handle = app.clone();
     let label = label.to_string();
     window.on_window_event(move |event| match event {
+        WindowEvent::Focused(false) if label == crate::tray_menu::LABEL => crate::tray_menu::dismiss(&handle),
+        WindowEvent::CloseRequested { api, .. } if label == crate::tray_menu::LABEL => {
+            api.prevent_close(); crate::tray_menu::dismiss(&handle);
+        }
         WindowEvent::Moved(_) | WindowEvent::Resized(_) if label == "toolbar" => {
             if let Some(window) = handle.get_webview_window(&label) { selection::refresh_toolbar_bounds(&window); }
         }
@@ -242,12 +254,10 @@ fn present(app: &AppHandle, label: &str) {
     match label {
         "toolbar" => selection::present_toolbar(app),
         "quick-ask" => crate::present_quick_ask_window(app, &window),
+        crate::tray_menu::LABEL => crate::tray_menu::present(app, &window),
         "settings" => {
             let _ = window.unminimize();
             selection::activate_and_focus_window(&window, false);
-            if app.state::<WindowLifecycle>().update_pending.swap(false, Ordering::SeqCst) {
-                let _ = app.emit_to(label, "updater:check", ());
-            }
         }
         _ => {},
     }
@@ -264,6 +274,10 @@ pub fn start_idle_maintenance(app: &AppHandle) {
         }
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
+            if let Some(window) = handle.get_webview_window(crate::tray_menu::LABEL) {
+                let release = handle.state::<WindowLifecycle>().registry.lock().should_release_menu(Instant::now(), window.is_visible().unwrap_or(true));
+                if release && window.destroy().is_err() { handle.state::<WindowLifecycle>().registry.lock().close_failed(crate::tray_menu::LABEL); }
+            }
             for label in ["toolbar", "quick-ask", "screenshot"] {
                 let Some(window) = handle.get_webview_window(label) else { continue; };
                 let visible = window.is_visible().unwrap_or(true);
@@ -385,6 +399,24 @@ mod tests {
         registry.close_failed("settings");
         assert!(!registry.entries["settings"].close_requested);
         assert_eq!(registry.request("settings"), OpenRequest::Present);
+    }
+
+    #[test]
+    fn tray_menu_releases_only_when_idle_and_can_reopen_during_release() {
+        let mut registry = Registry::default();
+        let now = Instant::now();
+        let label = crate::tray_menu::LABEL;
+        assert_eq!(registry.request(label), OpenRequest::Create);
+        assert!(!registry.should_release_menu(now, false));
+        registry.complete(label, true);
+        registry.complete(label, false);
+        assert!(!registry.should_release_menu(now, false));
+        assert!(!registry.should_release_menu(now + IDLE_DELAY, true));
+        assert!(!registry.should_release_menu(now + IDLE_DELAY, false));
+        assert!(registry.should_release_menu(now + IDLE_DELAY * 2, false));
+        assert_eq!(registry.request(label), OpenRequest::Wait);
+        assert!(registry.remove(label));
+        assert_eq!(registry.request(label), OpenRequest::Create);
     }
 
     #[test]
