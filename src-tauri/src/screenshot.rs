@@ -129,9 +129,12 @@ async fn begin(app: &AppHandle, delay_ms: u64) -> Result<(), String> {
     if wait > 0 {
         tokio::time::sleep(Duration::from_millis(wait)).await;
     }
-    let image = tauri::async_runtime::spawn_blocking(capture::capture_screen)
-        .await
-        .map_err(|error| error.to_string())??;
+    let (image, overlay) = tokio::join!(
+        tauri::async_runtime::spawn_blocking(capture::capture_screen),
+        crate::window_lifecycle::overlay(app, OVERLAY_LABEL),
+    );
+    let image = image.map_err(|error| error.to_string())??;
+    let overlay = overlay?;
     let monitors = app
         .available_monitors()
         .unwrap_or_default()
@@ -153,7 +156,6 @@ async fn begin(app: &AppHandle, delay_ms: u64) -> Result<(), String> {
     let info = SessionInfo { id, width: image.width, height: image.height, monitors, windows, initial: None, scale_factor: None };
     let origin = (image.x, image.y);
     *state.session.lock() = Some(Session { info: info.clone(), origin, rgba: image.rgba, shown: false, finishing: false, edit_view: None });
-    let overlay = app.get_webview_window(OVERLAY_LABEL).ok_or("找不到截图窗口")?;
     place_window(&overlay, origin, info.width, info.height);
     app.emit_to(OVERLAY_LABEL, "screenshot:start", info).map_err(|error| error.to_string())?;
     arm_ready_timeout(app, id);
@@ -200,6 +202,7 @@ pub fn end_session(app: &AppHandle, id: Option<u64>) {
     if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
         let _ = overlay.hide();
         let _ = app.emit_to(OVERLAY_LABEL, "screenshot:end", ());
+        let _ = overlay.destroy();
     }
     let hidden = std::mem::take(&mut *state.hidden.lock());
     for label in hidden {
@@ -255,6 +258,7 @@ pub fn screenshot_ready(app: AppHandle, state: State<'_, ScreenshotState>, id: u
     let _ = overlay.set_always_on_top(true);
     selection::activate_and_focus_window(&overlay, true);
     place_window(&overlay, origin, width, height);
+    crate::prepare_action_window(&app);
     Ok(())
 }
 
@@ -366,7 +370,7 @@ pub async fn finish_screenshot(app: AppHandle, request: Request<'_>) -> Result<O
         session.finishing = true;
         session.origin
     };
-    let result = (|| match action.as_str() {
+    let result = async { match action.as_str() {
         "copy" => copy_image(&app, rgba, width, height).map(|_| None),
         "save" => save_image(&app, rgba, width, height).map(Some),
         "pin" => auto_save_image(&app, rgba, width, height).map(|_| None),
@@ -377,10 +381,10 @@ pub async fn finish_screenshot(app: AppHandle, request: Request<'_>) -> Result<O
                 action: action.clone(), text: "截图".to_string(), target_lang: settings.translate_target_lang,
                 reasoning_effort: if action == "translate" { settings.translate_reasoning_effort } else { settings.explain_reasoning_effort },
                 pinned: settings.auto_pin, image: Some(image),
-            }).map(|_| None)
+            }).await.map(|_| None)
         }
         _ => Err("未知的截图操作".to_string()),
-    })();
+    } }.await;
     match result {
         Ok(path) => {
             end_session(&app, Some(id));
@@ -800,7 +804,7 @@ pub async fn open_library_image(app: AppHandle, path: String, action: String, ro
     if action == "copy" { return copy_to_clipboard(&app, &image.0, image.1, image.2); }
     if action == "save" { return save_image(&app, &image.0, image.1, image.2).map(|_| ()); }
     if action != "edit" { return Err("未知的图片操作".to_string()); }
-    begin_image_edit(&app, image.0, image.1, image.2)
+    begin_image_edit(&app, image.0, image.1, image.2).await
 }
 
 fn transform_pixels(pixels: &[u8], width: u32, height: u32, rotation: u32, flip_x: bool, flip_y: bool) -> (Vec<u8>, u32, u32) {
@@ -819,11 +823,11 @@ fn transform_pixels(pixels: &[u8], width: u32, height: u32, rotation: u32, flip_
     (output, target_width, target_height)
 }
 
-fn begin_image_edit(app: &AppHandle, pixels: Vec<u8>, width: u32, height: u32) -> Result<(), String> {
+async fn begin_image_edit(app: &AppHandle, pixels: Vec<u8>, width: u32, height: u32) -> Result<(), String> {
     validate_rgba(pixels.len(), width, height)?;
     let state = app.state::<ScreenshotState>();
     if crate::region::is_active(app) || state.busy.swap(true, Ordering::SeqCst) { return Err("请先结束当前截图".to_string()); }
-    let result = (|| {
+    let result = async {
         let monitor = app.primary_monitor().map_err(|error| error.to_string())?.ok_or("找不到显示器")?;
         let monitor_scale = monitor.scale_factor();
         let available_width = (monitor.size().width as f64 / monitor_scale - 80.0).max(320.0);
@@ -837,22 +841,22 @@ fn begin_image_edit(app: &AppHandle, pixels: Vec<u8>, width: u32, height: u32) -
         let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
         let rect = Rect { x: 0, y: 0, width, height };
         let info = SessionInfo { id, width, height, monitors: vec![rect], windows: vec![], initial: Some(rect), scale_factor: Some(scale) };
-        let overlay = app.get_webview_window(OVERLAY_LABEL).ok_or("找不到截图编辑窗口")?;
         *state.session.lock() = Some(Session { info: info.clone(), origin: (view.x, view.y), rgba: pixels, shown: false, finishing: false, edit_view: Some(view) });
         selection::set_capture_active(true);
+        let overlay = crate::window_lifecycle::overlay(app, OVERLAY_LABEL).await?;
         place_window(&overlay, (view.x, view.y), view.width, view.height);
         app.emit_to(OVERLAY_LABEL, "screenshot:start", info).map_err(|error| error.to_string())?;
         arm_ready_timeout(app, id);
         Ok(())
-    })();
+    }.await;
     if result.is_err() { end_session(app, None); }
     result
 }
 
 #[tauri::command]
-pub fn edit_pin(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+pub async fn edit_pin(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     let (pixels, width, height) = pin_pixels(&app.state::<ScreenshotState>(), window.label())?;
-    begin_image_edit(&app, pixels, width, height)
+    begin_image_edit(&app, pixels, width, height).await
 }
 
 #[cfg(test)]

@@ -12,6 +12,10 @@ export class SettingsQueue<T extends object> {
 
   get isSaving() { return this.patches.size > 0; }
 
+  async flush() {
+    while (this.isSaving) await this.tail;
+  }
+
   replace(value: T) {
     this.saved = value;
     this.render();

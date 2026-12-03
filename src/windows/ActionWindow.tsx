@@ -82,6 +82,11 @@ export function ActionWindow() {
     return () => { active = false; listeners.forEach((listener) => void listener.then((unlisten) => unlisten())); if (footerTimer.current) clearTimeout(footerTimer.current); };
   }, [startRun]);
   useEffect(() => { setFooterVisible(true); footerTimer.current = setTimeout(() => setFooterVisible(false), 3000); return () => { if (footerTimer.current) clearTimeout(footerTimer.current); }; }, [session]);
+  useEffect(() => {
+    if (!session) return;
+    const frame = requestAnimationFrame(() => void api.actionWindowPresented().catch(() => {}));
+    return () => cancelAnimationFrame(frame);
+  }, [session]);
   useEffect(() => { if (autoScroll.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [turns, error]);
   const latest = [...turns].reverse().find((turn) => turn.role === "assistant");
   const stop = async () => { const active = request.current; request.current = ""; setStreaming(false); if (active) await api.cancelAi(active).catch((reason) => setError(String(reason))); };

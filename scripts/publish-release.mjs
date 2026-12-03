@@ -17,10 +17,10 @@ export async function publishRelease({ github, context, core, directory }) {
   const body = releaseNotes(await readFile("CHANGELOG.md", "utf8"), version);
   const tag = `v${version}`;
   const files = [join(directory, "划词助手.exe"), join(directory, "bundle", "nsis", `划词助手_${version}_x64-setup.exe`)];
-  const assets = await Promise.all(files.map(async path => {
+  const assets = await Promise.all(files.map(async (path, index) => {
     const data = await readFile(path);
     if (data.length < 1024 || data[0] !== 0x4d || data[1] !== 0x5a) throw new Error(`Invalid executable: ${path}`);
-    return { name: path.split(/[\\/]/).pop(), data, digest: createHash("sha256").update(data).digest("hex") };
+    return { name: index === 0 ? "Highlight-Assistant.exe" : `Highlight-Assistant_${version}_x64-setup.exe`, label: path.split(/[\\/]/).pop(), data, digest: createHash("sha256").update(data).digest("hex") };
   }));
   const manifest = Buffer.from(assets.map(asset => `${asset.digest}  ${asset.name}`).join("\n") + "\n");
   assets.push({ name: "SHA256SUMS.txt", data: manifest, digest: createHash("sha256").update(manifest).digest("hex") });
@@ -43,7 +43,8 @@ export async function publishRelease({ github, context, core, directory }) {
       if (existing.state === "uploaded" && existing.size === asset.data.length && existing.digest === `sha256:${asset.digest}`) continue;
       throw new Error(`An unverified asset already exists: ${asset.name}`);
     }
-    await github.rest.repos.uploadReleaseAsset({ ...context.repo, release_id: release.id, name: asset.name, data: asset.data, headers: { "content-type": asset.name.endsWith(".exe") ? "application/octet-stream" : "text/plain", "content-length": asset.data.length } });
+    const uploaded = (await github.rest.repos.uploadReleaseAsset({ ...context.repo, release_id: release.id, name: asset.name, label: asset.label ?? asset.name, data: asset.data, headers: { "content-type": asset.name.endsWith(".exe") ? "application/octet-stream" : "text/plain", "content-length": asset.data.length } })).data;
+    if (uploaded.name !== asset.name) throw new Error(`Release asset name was changed: ${asset.name}`);
   }
   const published = (await github.rest.repos.updateRelease({ ...context.repo, release_id: release.id, body, draft: false, make_latest: "true" })).data;
   core.notice(`Published ${published.html_url}`);

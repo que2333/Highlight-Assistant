@@ -35,7 +35,7 @@ async function artifacts(run) {
 function mockGithub({ uploadFails = false, published = false } = {}) {
   const calls = [];
   const missing = () => { throw Object.assign(new Error("Not found"), { status: 404 }); };
-  const record = name => async params => { calls.push({ name, params }); return { data: { id: 10, html_url: "release-page" } }; };
+  const record = name => async params => { calls.push({ name, params }); return { data: { id: 10, html_url: "release-page", name: params.name } }; };
   return { calls, github: { rest: {
     git: { getRef: missing },
     repos: {
@@ -58,8 +58,20 @@ test("publishes a draft only after both executables and checksums upload", async
     assert.deepEqual(calls.map(call => call.name), ["create", "upload", "upload", "upload", "publish"]);
     assert.equal(calls[0].params.draft, true);
     assert.equal(calls[0].params.target_commitish, context.sha);
+    assert.equal(calls[1].params.name, "Highlight-Assistant.exe");
+    assert.equal(calls[1].params.label, "划词助手.exe");
+    assert.match(calls[2].params.name, /^Highlight-Assistant_\d+\.\d+\.\d+_x64-setup\.exe$/);
     assert.equal(calls.at(-2).params.name, "SHA256SUMS.txt");
     assert.equal(calls.at(-1).params.draft, false);
+  });
+});
+
+test("a renamed release asset cannot publish an update with a broken download", async () => {
+  await artifacts(async directory => {
+    const { github, calls } = mockGithub();
+    github.rest.repos.uploadReleaseAsset = async () => ({ data: { name: "default.exe" } });
+    await assert.rejects(publishRelease({ github, context, core, directory }), /name was changed/);
+    assert.equal(calls.some(call => call.name === "publish"), false);
   });
 });
 

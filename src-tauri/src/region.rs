@@ -113,7 +113,7 @@ async fn begin(app: &AppHandle, initial: Option<(i32, i32, i32, i32)>, delay_ms:
     let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
     let info = CaptureInfo { id, width: width as u32, height: height as u32, monitors, windows, initial: initial.map(relative) };
     *state.session.lock() = Some(Session { info: info.clone(), origin: (x, y), shown: false });
-    let overlay = overlay_window(app)?;
+    let overlay = crate::window_lifecycle::overlay(app, LABEL).await?;
     let _ = overlay.set_ignore_cursor_events(false);
     place_window(&overlay, (x, y), width as u32, height as u32);
     app.emit_to(LABEL, "capture:start", info).map_err(|error| error.to_string())?;
@@ -165,6 +165,7 @@ pub fn end_session(app: &AppHandle, id: Option<u64>) {
         let _ = overlay.set_ignore_cursor_events(false);
         let _ = overlay.hide();
         let _ = app.emit_to(LABEL, "capture:end", ());
+        let _ = overlay.destroy();
     }
     selection::set_capture_active(false);
     state.busy.store(false, Ordering::SeqCst);

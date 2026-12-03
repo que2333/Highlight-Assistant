@@ -34,12 +34,12 @@ export function QuickAskWindow() {
     setMessages([]); setInput(""); setError(""); setStreaming(false); autoScroll.current = true; inputRef.current?.focus();
   }, []);
   useEffect(() => {
+    let active = true;
     const apply = (value: AppSettings) => {
       const config = normalizeSettings(value); setSettings(config); configRef.current = config;
       setPinned(config.quickAskPinned ?? config.autoPin); setOpacity(config.windowOpacity); setEffort(config.quickAskReasoningEffort);
       setProviderId((current) => config.providers.some((provider) => provider.id === current) ? current : config.activeProviderId);
     };
-    void api.getSettings().then(apply).catch((reason) => setError(String(reason)));
     const open = () => { setSession(createRequestId()); setPinned(configRef.current?.quickAskPinned ?? configRef.current?.autoPin ?? true); setOpacity(configRef.current?.windowOpacity ?? 100); inputRef.current?.focus(); };
     const listeners = [
       listen<AppSettings>("settings:updated", ({ payload }) => apply(payload)),
@@ -52,7 +52,12 @@ export function QuickAskWindow() {
       listen<AiDonePayload>("ai:done", ({ payload }) => { if (payload.requestId === request.current) setStreaming(false); }),
       listen<AiErrorPayload>("ai:error", ({ payload }) => { if (payload.requestId === request.current) { setStreaming(false); setError(payload.error); } }),
     ];
-    return () => listeners.forEach((listener) => void listener.then((unlisten) => unlisten()));
+    void Promise.all([Promise.all(listeners), api.getSettings()]).then(async ([, config]) => {
+      if (!active) return;
+      apply(config);
+      await api.lazyWindowReady();
+    }).catch((reason) => { if (active) setError(String(reason)); });
+    return () => { active = false; listeners.forEach((listener) => void listener.then((unlisten) => unlisten())); };
   }, [reset]);
   useEffect(() => { if (autoScroll.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [messages, error]);
   useEffect(() => {

@@ -48,6 +48,7 @@ pub struct SelectionRuntime {
     pub last_selection: RwLock<Option<SelectionPayload>>,
     pub toolbar_rect: RwLock<ToolbarRect>,
     pub dismiss_epoch: AtomicU64,
+    pub selection_epoch: AtomicU64,
 }
 
 static RUNTIME: OnceLock<SelectionRuntime> = OnceLock::new();
@@ -89,6 +90,7 @@ pub fn init(
         last_selection: RwLock::new(None),
         toolbar_rect: RwLock::new(ToolbarRect::default()),
         dismiss_epoch: AtomicU64::new(0),
+        selection_epoch: AtomicU64::new(0),
     });
 
     set_enabled(enabled, auto_popup);
@@ -320,6 +322,7 @@ pub fn handle_text_selected(text: String, x: f64, y: f64, app_id: String) {
     *rt.last_selection.write() = Some(payload.clone());
 
     let expected_epoch = rt.dismiss_epoch.load(Ordering::SeqCst);
+    rt.selection_epoch.store(expected_epoch, Ordering::SeqCst);
     let app = rt.app.clone();
     let app_cb = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -330,7 +333,10 @@ pub fn handle_text_selected(text: String, x: f64, y: f64, app_id: String) {
                 return;
             }
         }
-        show_toolbar_near(&app_cb, payload);
+        crate::window_lifecycle::request(&app_cb, "toolbar");
+        let has_result_action = app_cb.state::<crate::AppState>().settings.lock().selection_actions.iter()
+            .any(|action| !matches!(action.as_str(), "ask" | "quote" | "copy" | "search"));
+        if has_result_action { crate::prepare_action_window(&app_cb); }
     });
 }
 
@@ -438,6 +444,17 @@ fn show_toolbar_near(app: &AppHandle, payload: SelectionPayload) {
     }
 
     let _ = app.emit_to("toolbar", "selection:update", payload);
+}
+
+pub fn present_toolbar(app: &AppHandle) {
+    let Some(runtime) = RUNTIME.get() else { return; };
+    if !*runtime.enabled.read() || CAPTURE_ACTIVE.load(Ordering::SeqCst)
+        || runtime.dismiss_epoch.load(Ordering::SeqCst) != runtime.selection_epoch.load(Ordering::SeqCst) {
+        return;
+    }
+    if let Some(payload) = runtime.last_selection.read().clone() {
+        show_toolbar_near(app, payload);
+    }
 }
 
 /// Computes clamped toolbar position above (or below if near top edge) the cursor.

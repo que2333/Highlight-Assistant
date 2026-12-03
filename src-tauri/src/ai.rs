@@ -40,7 +40,12 @@ pub struct AiErrorPayload {
 
 pub struct AiManager {
     client: Client,
-    active_cancels: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
+    active_cancels: Arc<Mutex<HashMap<String, ActiveRequest>>>,
+}
+
+struct ActiveRequest {
+    window: String,
+    cancel: oneshot::Sender<()>,
 }
 
 impl AiManager {
@@ -59,9 +64,13 @@ impl AiManager {
     }
 
     pub fn cancel(&self, request_id: &str) {
-        if let Some(tx) = self.active_cancels.lock().remove(request_id) {
-            let _ = tx.send(());
+        if let Some(request) = self.active_cancels.lock().remove(request_id) {
+            let _ = request.cancel.send(());
         }
+    }
+
+    pub fn is_running_for(&self, window: &str) -> bool {
+        self.active_cancels.lock().values().any(|request| request.window == window)
     }
 
     pub fn build_selection_messages(
@@ -112,7 +121,7 @@ impl AiManager {
         let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
         self.active_cancels
             .lock()
-            .insert(request_id.clone(), cancel_tx);
+            .insert(request_id.clone(), ActiveRequest { window: target_window.clone(), cancel: cancel_tx });
 
         let client = self.client.clone();
         let active_cancels = self.active_cancels.clone();

@@ -176,10 +176,14 @@ export function createRequestId(): string {
 }
 
 export const api = {
+  lazyWindowReady: () => invoke<void>("lazy_window_ready"),
+  finishSettingsClose: () => invoke<void>("finish_settings_close"),
   getPlatform: () => invoke<string>("get_platform"),
   checkForUpdates: () => invoke<UpdateInfo>("check_for_updates"),
   getSettings: () => invoke<AppSettings>("get_settings"),
   actionWindowReady: () => invoke<ActionOpenPayload | null>("action_window_ready"),
+  actionWindowPresented: () => invoke<void>("action_window_presented"),
+  prepareSelectionAction: (action: string) => invoke<void>("prepare_selection_action", { action }),
   getStartupWarning: () => invoke<string | null>("get_startup_warning"),
   saveSettings: (newSettings: AppSettings) =>
     invoke<AppSettings>("save_app_settings", { newSettings }),

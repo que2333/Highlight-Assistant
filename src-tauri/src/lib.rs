@@ -10,6 +10,7 @@ mod shortcuts;
 mod selection;
 mod wrap;
 mod updates;
+mod window_lifecycle;
 
 use ai::{AiManager, ChatMessage};
 use action_windows::{ActionOpenPayload, ActionWindows};
@@ -313,13 +314,26 @@ fn action_window_ready(window: WebviewWindow, state: State<'_, AppState>) -> Res
 }
 
 #[tauri::command]
+fn action_window_presented(window: WebviewWindow, state: State<'_, AppState>) {
+    state.action_windows.lock().presented(window.label());
+}
+
+#[tauri::command]
+fn prepare_selection_action(app: AppHandle, window: WebviewWindow, action: String) {
+    if window.label() != "toolbar" { return; }
+    if action == "ask" || action == "quote" {
+        window_lifecycle::prepare(&app, "quick-ask");
+    }
+}
+
+#[tauri::command]
 fn hide_window(app: AppHandle, label: String) {
     if label == "toolbar" {
         selection::hide_toolbar(&app);
         return;
     }
     if let Some(win) = app.get_webview_window(&label) {
-        if label.starts_with("action-") { let _ = win.close(); }
+        if label.starts_with("action-") || label == "settings" { let _ = win.close(); }
         else { let _ = win.hide(); }
     }
 }
@@ -406,50 +420,78 @@ async fn trigger_selection_action(
     };
 
     let context = ActionOpenPayload { action, text, target_lang, reasoning_effort, pinned: settings.auto_pin, image: None };
-    open_action_context(&app, context)
+    open_action_context(&app, context).await
 }
 
-pub(crate) fn open_action_context(app: &AppHandle, context: ActionOpenPayload) -> Result<(), String> {
-    let started = std::time::Instant::now();
-    let settings = app.state::<AppState>().settings.lock().clone();
-    let prepared_label = app.state::<AppState>().action_windows.lock().claim_prepared(context.clone());
-    let prepared_window = prepared_label.and_then(|label| {
-        let window = app.get_webview_window(&label);
-        if window.is_none() { app.state::<AppState>().action_windows.lock().remove(&label); }
-        window
-    });
-    let was_prepared = prepared_window.is_some();
-    let action_win = if let Some(window) = prepared_window {
-        window
-    } else {
-        // First click during startup (or failed preparation): retain the cold path.
-        let label = format!("action-{}", Uuid::new_v4());
-        app.state::<AppState>().action_windows.lock().insert(label.clone(), context.clone());
-        match create_action_window(&app, &label, &settings) {
-            Ok(window) => window,
+pub(crate) fn prepare_action_window(app: &AppHandle) {
+    let label = format!("action-{}", Uuid::new_v4());
+    let Some(built) = app.state::<AppState>().action_windows.lock()
+        .reserve_prepared(label.clone(), std::time::Instant::now()) else { return; };
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = handle.state::<AppState>().settings.lock().clone();
+        match create_action_window(&handle, &label, &settings) {
+            Ok(window) => {
+                if !handle.state::<AppState>().action_windows.lock().contains(&label) { let _ = window.destroy(); }
+                built.send_replace(Some(Ok(())));
+            }
             Err(error) => {
-                app.state::<AppState>().action_windows.lock().remove(&label);
-                return Err(error);
+                built.send_replace(Some(Err(error.clone())));
+                handle.state::<AppState>().action_windows.lock().remove(&label);
+                eprintln!("[action-window] preparation failed: {error}");
             }
         }
+    });
+}
+
+pub(crate) async fn open_action_context(app: &AppHandle, context: ActionOpenPayload) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    let settings = app.state::<AppState>().settings.lock().clone();
+    let prepared = app.state::<AppState>().action_windows.lock().claim_prepared(context.clone());
+    if let Some((label, mut built)) = prepared {
+        let result = loop {
+            if let Some(result) = built.borrow().clone() { break result; }
+            if built.changed().await.is_err() { break Err("结果窗口准备中断，请重试".into()); }
+        };
+        if let Err(error) = result {
+            app.state::<AppState>().action_windows.lock().remove(&label);
+            return Err(error);
+        }
+        let window = app.get_webview_window(&label).ok_or("结果窗口已关闭，请重试")?;
+        present_action_window(app, &window, &settings);
+        eprintln!("[action-window] prepared=true shown_ms={}", started.elapsed().as_millis());
+        return Ok(());
+    }
+    let label = format!("action-{}", Uuid::new_v4());
+    app.state::<AppState>().action_windows.lock().insert(label.clone(), context);
+    let handle = app.clone();
+    let create_label = label.clone();
+    let create_settings = settings.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || create_action_window(&handle, &create_label, &create_settings))
+        .await.map_err(|error| error.to_string()).and_then(|result| result);
+    let action_win = match result {
+        Ok(window) => window,
+        Err(error) => {
+            app.state::<AppState>().action_windows.lock().remove(&label);
+            return Err(error);
+        }
     };
+    present_action_window(app, &action_win, &settings);
+    eprintln!("[action-window] prepared=false shown_ms={}", started.elapsed().as_millis());
+    Ok(())
+}
+
+fn present_action_window(app: &AppHandle, action_win: &WebviewWindow, settings: &AppSettings) {
     let (width, height) = action_window_size(&settings);
     let _ = action_win.set_size(tauri::LogicalSize::new(width, height));
     let _ = action_win.set_always_on_top(settings.auto_pin);
     if settings.follow_toolbar { selection::position_action_window_near_last_selection(&action_win); }
     else { let _ = action_win.center(); }
-    if was_prepared {
-        if let Err(error) = app.emit_to(action_win.label(), "action:open", context) {
-            let _ = action_win.close();
-            prepare_action_window(&app);
-            return Err(format!("无法打开结果窗口：{error}"));
-        }
-    }
     selection::activate_and_focus_window(&action_win, true);
     let _ = action_win.set_always_on_top(settings.auto_pin);
-    // Do not log selected text, model credentials or response content.
-    eprintln!("[action-window] prepared={was_prepared} shown_ms={}", started.elapsed().as_millis());
-    Ok(())
+    if let Ok(context) = app.state::<AppState>().action_windows.lock().context(action_win.label()) {
+        let _ = app.emit_to(action_win.label(), "action:open", context);
+    }
 }
 
 fn action_window_size(settings: &AppSettings) -> (f64, f64) {
@@ -474,38 +516,6 @@ fn create_action_window(app: &AppHandle, label: &str, settings: &AppSettings) ->
         .map_err(|error| format!("无法创建结果窗口：{error}"))?;
     configure_action_window(app, &window);
     Ok(window)
-}
-
-fn prepare_action_window(app: &AppHandle) {
-    let label = format!("action-{}", Uuid::new_v4());
-    if !app.state::<AppState>().action_windows.lock().reserve_prepared(label.clone()) { return; }
-    let handle = app.clone();
-    // Webview creation must not block the main thread on Windows.
-    tauri::async_runtime::spawn_blocking(move || {
-        let settings = handle.state::<AppState>().settings.lock().clone();
-        if let Err(error) = create_action_window(&handle, &label, &settings) {
-            handle.state::<AppState>().action_windows.lock().remove(&label);
-            eprintln!("[action-window] preparation failed: {error}");
-        }
-    });
-}
-
-/// Creates the hidden screenshot overlay once so capture sessions only pay for drawing.
-fn prepare_screenshot_window(app: &AppHandle) {
-    if !cfg!(target_os = "windows") { return; }
-    let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        for label in [screenshot::OVERLAY_LABEL, region::LABEL] {
-            let Some(template) = handle.config().app.windows.iter().find(|window| window.label == label).cloned() else { continue; };
-            let mut template = template;
-            template.create = true;
-            match WebviewWindowBuilder::from_config(&handle, &template).and_then(|builder| builder.build()) {
-                Ok(window) if label == region::LABEL => region::configure_overlay(&handle, &window),
-                Ok(window) => screenshot::configure_overlay(&handle, &window),
-                Err(error) => eprintln!("[{label}] overlay creation failed: {error}"),
-            }
-        }
-    });
 }
 
 fn configure_action_window(app: &AppHandle, window: &WebviewWindow) {
@@ -602,8 +612,6 @@ fn run_selection_ai(
         image,
     );
     drop(action_windows);
-    // Refill only after this window has started its request, outside the click path.
-    prepare_action_window(&app);
     Ok(req_id)
 }
 
@@ -667,26 +675,25 @@ fn cancel_ai(state: State<'_, AppState>, request_id: String) {
 }
 
 fn show_settings_window(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window("settings") {
-        let _ = win.unminimize();
-        selection::activate_and_focus_window(&win, false);
-    }
+    window_lifecycle::request(app, "settings");
 }
 
 fn toggle_quick_ask_window(app: &AppHandle, seed_text: Option<String>) {
-    let Some(win) = app.get_webview_window("quick-ask") else {
-        return;
-    };
-
-    let visible = win.is_visible().unwrap_or(false);
-    let focused = win.is_focused().unwrap_or(false);
-
-    if seed_text.is_none() && visible && focused {
-        let _ = win.hide();
-        return;
+    if seed_text.is_none() {
+        if let Some(window) = app.get_webview_window("quick-ask") {
+            if window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false) {
+                let _ = window.hide();
+                return;
+            }
+        }
+    } else {
+        *app.state::<window_lifecycle::WindowLifecycle>().quick_ask_seed.lock() = seed_text;
     }
+    window_lifecycle::request(app, "quick-ask");
+}
 
-    if !visible {
+fn present_quick_ask_window(app: &AppHandle, win: &WebviewWindow) {
+    if !win.is_visible().unwrap_or(false) {
         let _ = win.center();
     }
     let state = app.state::<AppState>();
@@ -696,7 +703,8 @@ fn toggle_quick_ask_window(app: &AppHandle, seed_text: Option<String>) {
     selection::activate_and_focus_window(&win, true);
     let _ = win.set_always_on_top(pinned);
 
-    if let Some(text) = seed_text {
+    let seed = app.state::<window_lifecycle::WindowLifecycle>().quick_ask_seed.lock().take();
+    if let Some(text) = seed {
         let _ = app.emit_to("quick-ask", "quick-ask:seed", QuickAskSeedPayload { text });
     } else {
         let _ = app.emit_to("quick-ask", "quick-ask:focus", ());
@@ -841,8 +849,8 @@ fn setup_tray(app: &AppHandle, initial_selection_enabled: bool) -> tauri::Result
             }
             "tray_settings" => show_settings_window(app),
             "tray_check_update" => {
+                app.state::<window_lifecycle::WindowLifecycle>().update_pending.store(true, Ordering::SeqCst);
                 show_settings_window(app);
-                let _ = app.emit_to("settings", "updater:check", ());
             }
             "tray_quit" => app.exit(0),
             _ => {}
@@ -894,6 +902,7 @@ pub fn run() {
         .manage(region::RegionState::default())
         .manage(scroll::ScrollState::default())
         .manage(wrap::WrapState::default())
+        .manage(window_lifecycle::WindowLifecycle::default())
         .setup(move |app| {
             let handle = app.handle().clone();
 
@@ -901,56 +910,6 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            }
-
-            // Configure native floating panel behaviors
-            if let Some(toolbar) = app.get_webview_window("toolbar") {
-                selection::configure_floating_window(&toolbar, true);
-                let toolbar_app = handle.clone();
-                toolbar.on_window_event(move |event| {
-                    if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
-                        if let Some(window) = toolbar_app.get_webview_window("toolbar") { selection::refresh_toolbar_bounds(&window); }
-                    }
-                });
-            }
-            if let Some(quick_ask) = app.get_webview_window("quick-ask") {
-                selection::configure_floating_window(&quick_ask, false);
-                let h = handle.clone();
-                quick_ask.on_window_event(move |event| match event {
-                    WindowEvent::Focused(false) => {
-                        let state = h.state::<AppState>();
-                        if state.settings.lock().auto_close && !state.quick_ask_pinned.load(Ordering::Relaxed) {
-                            if let Some(w) = h.get_webview_window("quick-ask") {
-                                let _ = w.hide();
-                            }
-                        }
-                    }
-                    WindowEvent::CloseRequested { api, .. } => {
-                        api.prevent_close();
-                        if let Some(w) = h.get_webview_window("quick-ask") {
-                            let _ = w.hide();
-                        }
-                    }
-                    _ => {}
-                });
-            }
-            if let Some(settings_win) = app.get_webview_window("settings") {
-                #[cfg(target_os = "windows")]
-                let _ = settings_win.set_decorations(false);
-                let h = handle.clone();
-                settings_win.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        let state = h.state::<AppState>();
-                        if state.shortcut_recording.swap(false, Ordering::SeqCst) {
-                            let settings = state.settings.lock().clone();
-                            resume_shortcuts(&h, &settings);
-                        }
-                        if let Some(w) = h.get_webview_window("settings") {
-                            let _ = w.hide();
-                        }
-                    }
-                });
             }
 
             setup_tray(&handle, initial_settings.selection_enabled)?;
@@ -991,17 +950,20 @@ pub fn run() {
                 toggle_quick_ask_window(&handle, None);
             }
 
-            prepare_action_window(&handle);
-            prepare_screenshot_window(&handle);
+            window_lifecycle::start_idle_maintenance(&handle);
             screenshot::schedule_cleanup(&handle);
 
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            window_lifecycle::lazy_window_ready,
+            window_lifecycle::finish_settings_close,
             get_platform,
             updates::check_for_updates,
             get_settings,
             action_window_ready,
+            action_window_presented,
+            prepare_selection_action,
             get_startup_warning,
             save_app_settings,
             set_shortcut_recording,
@@ -1072,6 +1034,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building 划词助手")
         .run(|app_handle, event| {
+            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = &event {
+                api.prevent_exit();
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
                 show_settings_window(app_handle);

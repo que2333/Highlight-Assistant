@@ -8,6 +8,31 @@ const { outputText } = ts.transpileModule(source, { compilerOptions: { target: t
 const { SettingsQueue } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 const initial = { shortcut: "Alt+Z", compact: false, retention: 30 };
 
+test("closing waits for every queued settings change, including after a failed save", async () => {
+  const gates = [];
+  const writes = [];
+  const queue = new SettingsQueue(async value => {
+    writes.push(value);
+    await new Promise(resolve => gates.push(resolve));
+    if (value.shortcut === "invalid") throw new Error("invalid");
+    return value;
+  }, () => {});
+  queue.replace(initial);
+  const failure = assert.rejects(queue.commit({ shortcut: "invalid" }));
+  const success = queue.commit({ compact: true });
+  let closed = false;
+  const closing = queue.flush().then(() => { closed = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, false);
+  gates.shift()();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, false);
+  gates.shift()();
+  await Promise.all([failure, success, closing]);
+  assert.equal(closed, true);
+  assert.deepEqual(writes[1], { ...initial, compact: true });
+});
+
 test("a rejected shortcut never poisons a queued unrelated save", async () => {
   const writes = [];
   let view;

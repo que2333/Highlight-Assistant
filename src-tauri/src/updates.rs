@@ -60,8 +60,10 @@ fn release_info(release: GitHubRelease, current: &Version, platform: &str, arch:
     if release.draft || release.prerelease || !version.pre.is_empty() || !release_url(&release.html_url, "tag") {
         return Err("暂时无法确认正式发布版本，请前往发布页面查看。".into());
     }
-    let installer = if platform == "windows" && arch == "x86_64" { Some(format!("划词助手_{version}_x64-setup.exe")) } else { None };
-    let download = release.assets.into_iter().find(|asset| Some(&asset.name) == installer.as_ref()
+    let installers = if platform == "windows" && arch == "x86_64" {
+        vec![format!("Highlight-Assistant_{version}_x64-setup.exe"), format!("划词助手_{version}_x64-setup.exe")]
+    } else { vec![] };
+    let download = release.assets.into_iter().find(|asset| installers.contains(&asset.name)
         && asset.state == "uploaded" && asset.size > 0 && release_url(&asset.browser_download_url, "download"))
         .map(|asset| DownloadInfo { name: asset.name, url: asset.browser_download_url, size: asset.size });
     let status = match version.cmp_precedence(current) {
@@ -130,6 +132,9 @@ mod tests {
         assert!(release_info(sample("0.4.2"), &current, "windows", "x86_64").unwrap().download.is_some());
         assert!(release_info(sample("0.4.2"), &current, "macos", "aarch64").unwrap().download.is_none());
         assert!(release_info(sample("0.4.2"), &current, "windows", "aarch64").unwrap().download.is_none());
+        let mut published = sample("0.4.3");
+        published.assets[0].name = "Highlight-Assistant_0.4.3_x64-setup.exe".into();
+        assert!(release_info(published, &current, "windows", "x86_64").unwrap().download.is_some());
     }
 
     #[test]

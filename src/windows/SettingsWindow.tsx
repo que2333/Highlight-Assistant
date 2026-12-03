@@ -67,17 +67,24 @@ export function SettingsWindow() {
   }, []);
 
   useEffect(() => {
-    void Promise.all([api.getPlatform(), api.getSettings(), getVersion().catch(() => "未知"), api.getStartupWarning().catch(() => null)]).then(([os, saved, appVersion, warning]) => {
+    let active = true;
+    const loaded = Promise.all([api.getPlatform(), api.getSettings(), getVersion().catch(() => "未知"), api.getStartupWarning().catch(() => null)]).then(([os, saved, appVersion, warning]) => {
+      if (!active) return;
       setPlatform(os); document.body.dataset.platform = os; apply(saved); setVersion(appVersion);
       if (warning) setStatus({ text: warning, warning: true });
       if (os === "macos") void api.checkAccessibility(false).then(setTrusted);
     }).catch((error) => setLoadingError(String(error)));
     const listeners = [
+      listen("settings:close-request", () => {
+        void queue.current!.flush().then(() => api.finishSettingsClose())
+          .catch(() => setStatus({ text: "窗口暂时无法关闭，请稍后重试。", error: true }));
+      }),
       listen<AppSettings>("settings:updated", (event) => { if (!queue.current!.isSaving) apply(event.payload); }),
       listen("updater:check", () => void checkUpdate()),
       listen<boolean>("accessibility:granted", (event) => setTrusted(event.payload)),
     ];
-    return () => { listeners.forEach((listener) => void listener.then((unlisten) => unlisten())); };
+    void Promise.all([loaded, ...listeners]).then(() => { if (active) return api.lazyWindowReady(); }).catch((error) => { if (active) setLoadingError(String(error)); });
+    return () => { active = false; listeners.forEach((listener) => void listener.then((unlisten) => unlisten())); };
   }, [checkUpdate]);
   useEffect(() => {
     if (platform !== "macos" || trusted) return;

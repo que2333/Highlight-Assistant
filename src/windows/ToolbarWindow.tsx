@@ -10,6 +10,7 @@ export function ToolbarWindow() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [error, setError] = useState("");
   const root = useRef<HTMLDivElement>(null);
+  const listenersReady = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => {
     void api.getSettings().then((value) => setSettings(normalizeSettings(value)));
     void api.getPlatform().then((value) => { document.body.dataset.platform = value; });
@@ -17,13 +18,15 @@ export function ToolbarWindow() {
       listen<SelectionPayload>("selection:update", (event) => { setSelectedText(event.payload.text); setCopied(false); setError(""); }),
       listen<AppSettings>("settings:updated", (event) => setSettings(normalizeSettings(event.payload))),
     ];
+    listenersReady.current = Promise.all(listeners);
     return () => listeners.forEach((listener) => void listener.then((unlisten) => unlisten()));
   }, []);
   useEffect(() => {
     if (!root.current || !settings) return;
     const resize = () => {
       const bounds = root.current?.firstElementChild?.getBoundingClientRect();
-      if (bounds) void api.resizeToolbar(Math.ceil(bounds.width + 6), Math.ceil(bounds.height + 7)).catch((reason) => setError(String(reason)));
+      if (bounds) void Promise.all([listenersReady.current, api.resizeToolbar(Math.ceil(bounds.width + 6), Math.ceil(bounds.height + 7))])
+        .then(() => api.lazyWindowReady()).catch((reason) => setError(String(reason)));
     };
     const observer = new ResizeObserver(resize); observer.observe(root.current); resize();
     return () => observer.disconnect();
@@ -40,6 +43,6 @@ export function ToolbarWindow() {
     } catch (reason) { setError(String(reason)); }
   };
   return <div ref={root} style={{ width: "max-content" }} title={error || undefined}>
-    <SelectionToolbar actions={actions} compact={settings.toolbarCompact} copied={copied} draggable onAction={(action) => void handleAction(action)} />
+    <SelectionToolbar actions={actions} compact={settings.toolbarCompact} copied={copied} draggable onAction={(action) => void handleAction(action)} onPrepare={(action) => void api.prepareSelectionAction(action).catch(() => {})} />
   </div>;
 }

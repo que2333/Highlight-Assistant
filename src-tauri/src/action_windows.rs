@@ -1,6 +1,11 @@
 use serde::Serialize;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
 use uuid::Uuid;
+
+const PREPARED_IDLE_DELAY: Duration = Duration::from_secs(15);
+type PreparationResult = Option<Result<(), String>>;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,11 +22,14 @@ struct ActionWindowState {
     context: ActionOpenPayload,
     session_id: String,
     request_id: Option<String>,
+    opened_at: std::time::Instant,
+    first_frame_logged: bool,
 }
 
 struct PreparedWindow {
     label: String,
-    ready: bool,
+    last_used: Instant,
+    built: watch::Sender<PreparationResult>,
 }
 
 #[derive(Default)]
@@ -31,27 +39,40 @@ pub struct ActionWindows {
 }
 
 impl ActionWindows {
-    /// Keep at most one unused webview. It has no selection or AI request yet.
-    pub fn reserve_prepared(&mut self, label: String) -> bool {
-        if self.prepared.is_some() { return false; }
-        self.prepared = Some(PreparedWindow { label, ready: false });
-        true
+    pub fn reserve_prepared(&mut self, label: String, now: Instant) -> Option<watch::Sender<PreparationResult>> {
+        if let Some(prepared) = self.prepared.as_mut() {
+            prepared.last_used = now;
+            return None;
+        }
+        let (built, _) = watch::channel(None);
+        self.prepared = Some(PreparedWindow { label, last_used: now, built: built.clone() });
+        Some(built)
     }
 
-    /// Called only after the frontend has loaded settings and installed listeners.
+    pub fn claim_prepared(&mut self, context: ActionOpenPayload) -> Option<(String, watch::Receiver<PreparationResult>)> {
+        let prepared = self.prepared.take()?;
+        let built = prepared.built.subscribe();
+        self.insert(prepared.label.clone(), context);
+        Some((prepared.label, built))
+    }
+
+    pub fn expire_prepared(&mut self, now: Instant, selecting: bool) -> Option<String> {
+        let prepared = self.prepared.as_mut()?;
+        if selecting { prepared.last_used = now; }
+        if now.duration_since(prepared.last_used) < PREPARED_IDLE_DELAY { return None; }
+        self.prepared.take().map(|prepared| prepared.label)
+    }
+
+    pub fn contains(&self, label: &str) -> bool {
+        self.windows.contains_key(label) || self.prepared.as_ref().is_some_and(|prepared| prepared.label == label)
+    }
+
     pub fn ready(&mut self, label: &str) -> Result<Option<ActionOpenPayload>, String> {
-        if let Some(prepared) = self.prepared.as_mut().filter(|window| window.label == label) {
-            prepared.ready = true;
-            return Ok(None);
+        if self.prepared.as_ref().is_some_and(|prepared| prepared.label == label) { return Ok(None); }
+        if let Some(window) = self.windows.get(label) {
+            eprintln!("[action-window] ready_ms={}", window.opened_at.elapsed().as_millis());
         }
         self.context(label).map(Some)
-    }
-
-    pub fn claim_prepared(&mut self, context: ActionOpenPayload) -> Option<String> {
-        if !self.prepared.as_ref().is_some_and(|window| window.ready) { return None; }
-        let label = self.prepared.take()?.label;
-        self.insert(label.clone(), context);
-        Some(label)
     }
 
     pub fn insert(&mut self, label: String, context: ActionOpenPayload) {
@@ -59,7 +80,16 @@ impl ActionWindows {
             context,
             session_id: String::new(),
             request_id: None,
+            opened_at: std::time::Instant::now(),
+            first_frame_logged: false,
         });
+    }
+
+    pub fn presented(&mut self, label: &str) {
+        if let Some(window) = self.windows.get_mut(label).filter(|window| !window.first_frame_logged) {
+            window.first_frame_logged = true;
+            eprintln!("[action-window] content_ms={}", window.opened_at.elapsed().as_millis());
+        }
     }
 
     pub fn context(&self, label: &str) -> Result<ActionOpenPayload, String> {
@@ -86,9 +116,7 @@ impl ActionWindows {
     }
 
     pub fn remove(&mut self, label: &str) -> Option<String> {
-        if self.prepared.as_ref().is_some_and(|window| window.label == label) {
-            self.prepared = None;
-        }
+        if self.prepared.as_ref().is_some_and(|prepared| prepared.label == label) { self.prepared = None; }
         self.windows.remove(label).and_then(|window| window.request_id)
     }
 }
@@ -157,29 +185,69 @@ mod tests {
     }
 
     #[test]
-    fn prepared_window_waits_for_listeners_and_is_claimed_only_once() {
+    fn cold_window_receives_its_context_only_after_it_exists() {
         let mut windows = ActionWindows::default();
-        assert!(windows.reserve_prepared("action-prepared".into()));
-        assert!(!windows.reserve_prepared("action-extra".into()));
-        assert!(windows.claim_prepared(context("too early")).is_none());
+        assert!(windows.ready("action-cold").is_err());
         assert!(windows.labels().is_empty());
-        assert!(windows.start_request("action-prepared", "unexpected".into(), true).is_err());
-        assert!(windows.ready("action-prepared").unwrap().is_none());
-        assert_eq!(windows.claim_prepared(context("selected text")), Some("action-prepared".into()));
-        assert!(windows.claim_prepared(context("second click")).is_none());
-        assert_eq!(windows.ready("action-prepared").unwrap().unwrap().text, "selected text");
+        windows.insert("action-cold".into(), context("selected text"));
+        assert_eq!(windows.ready("action-cold").unwrap().unwrap().text, "selected text");
+        windows.remove("action-cold");
+        assert!(windows.ready("action-cold").is_err());
     }
 
     #[test]
-    fn replenishing_does_not_reuse_an_open_result_or_change_its_request() {
+    fn selection_prepares_only_one_window_without_starting_a_request() {
         let mut windows = ActionWindows::default();
-        windows.reserve_prepared("action-first".into());
-        windows.ready("action-first").unwrap();
-        windows.claim_prepared(context("first"));
+        let now = Instant::now();
+        let built = windows.reserve_prepared("action-prepared".into(), now).unwrap();
+        assert!(windows.reserve_prepared("action-extra".into(), now).is_none());
+        assert!(windows.ready("action-prepared").unwrap().is_none());
+        assert!(windows.labels().is_empty());
+        assert!(windows.start_request("action-prepared", "unexpected".into(), true).is_err());
+        let (label, state) = windows.claim_prepared(context("latest selection")).unwrap();
+        assert_eq!(label, "action-prepared");
+        assert!(state.borrow().is_none());
+        built.send_replace(Some(Ok(())));
+        assert_eq!(*state.borrow(), Some(Ok(())));
+        assert!(windows.claim_prepared(context("second result")).is_none());
+        assert_eq!(windows.ready(&label).unwrap().unwrap().text, "latest selection");
+    }
+
+    #[test]
+    fn an_unused_preparation_expires_but_open_results_do_not() {
+        let mut windows = ActionWindows::default();
+        let now = Instant::now();
+        windows.reserve_prepared("action-idle".into(), now);
+        assert!(windows.expire_prepared(now + PREPARED_IDLE_DELAY, true).is_none());
+        assert!(windows.expire_prepared(now + PREPARED_IDLE_DELAY * 2 - Duration::from_millis(1), false).is_none());
+        assert_eq!(windows.expire_prepared(now + PREPARED_IDLE_DELAY * 2, false), Some("action-idle".into()));
+        assert!(!windows.contains("action-idle"));
+        windows.reserve_prepared("action-used".into(), now);
+        windows.claim_prepared(context("keep this result"));
+        assert!(windows.expire_prepared(now + PREPARED_IDLE_DELAY * 3, false).is_none());
+        assert_eq!(windows.context("action-used").unwrap().text, "keep this result");
+    }
+
+    #[test]
+    fn a_failed_preparation_reports_its_error_and_can_be_retried() {
+        let mut windows = ActionWindows::default();
+        let now = Instant::now();
+        let built = windows.reserve_prepared("action-failed".into(), now).unwrap();
+        let (_, state) = windows.claim_prepared(context("first")).unwrap();
+        built.send_replace(Some(Err("creation failed".into())));
+        assert_eq!(*state.borrow(), Some(Err("creation failed".into())));
+        windows.remove("action-failed");
+        assert!(windows.reserve_prepared("action-retry".into(), now).is_some());
+        windows.remove("action-failed");
+        assert!(windows.contains("action-retry"));
+    }
+
+    #[test]
+    fn opening_another_result_does_not_reuse_an_open_window_or_change_its_request() {
+        let mut windows = ActionWindows::default();
+        windows.insert("action-first".into(), context("first"));
         let (session, _) = windows.start_request("action-first", "request-first".into(), true).unwrap();
-        assert!(windows.reserve_prepared("action-next".into()));
-        windows.ready("action-next").unwrap();
-        assert_eq!(windows.claim_prepared(context("next")), Some("action-next".into()));
+        windows.insert("action-next".into(), context("next"));
         assert_eq!(windows.context("action-first").unwrap().text, "first");
         let (same_session, previous) = windows.start_request("action-first", "follow-up".into(), false).unwrap();
         assert_eq!(session, same_session);
@@ -189,15 +257,13 @@ mod tests {
     }
 
     #[test]
-    fn failed_preparation_can_retry_without_removing_a_different_spare() {
+    fn a_failed_creation_does_not_remove_a_different_result() {
         let mut windows = ActionWindows::default();
-        windows.reserve_prepared("action-failed".into());
+        windows.insert("action-failed".into(), context("first"));
         windows.remove("action-failed");
-        assert!(windows.reserve_prepared("action-retry".into()));
+        windows.insert("action-retry".into(), context("retry"));
         windows.remove("action-failed");
-        assert!(!windows.reserve_prepared("action-duplicate".into()));
         assert!(windows.ready("action-failed").is_err());
-        windows.ready("action-retry").unwrap();
-        assert_eq!(windows.claim_prepared(context("retry")), Some("action-retry".into()));
+        assert_eq!(windows.ready("action-retry").unwrap().unwrap().text, "retry");
     }
 }

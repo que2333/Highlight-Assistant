@@ -2176,7 +2176,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "liteask"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "cc",
@@ -2187,9 +2187,9 @@ dependencies = [
  "qrcodegen",
  "quircs",
  "reqwest 0.12.28",
+ "semver",
  "serde",
  "serde_json",
- "semver",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
@@ -2200,7 +2200,9 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "uuid",
+ "webview2-com",
  "windows 0.61.3",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
