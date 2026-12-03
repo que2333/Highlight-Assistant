@@ -657,7 +657,7 @@ fn run_quick_ask_ai(
     let session_id = {
         let mut guard = state.quick_ask_session_id.lock();
         if messages.len() <= 1 || guard.is_empty() {
-            *guard = format!("ses_liteask_ask_{}", Uuid::new_v4());
+            *guard = format!("ses_highlight_ask_{}", Uuid::new_v4());
         }
         guard.clone()
     };
@@ -909,7 +909,7 @@ pub fn run() {
             action_windows: Mutex::new(ActionWindows::default()),
             quick_ask_pinned: AtomicBool::new(initial_settings.quick_ask_is_pinned()),
             shortcut_recording: AtomicBool::new(false),
-            quick_ask_session_id: Mutex::new(format!("ses_liteask_ask_{}", Uuid::new_v4())),
+            quick_ask_session_id: Mutex::new(format!("ses_highlight_ask_{}", Uuid::new_v4())),
             tray_toggle_item: Mutex::new(None),
             startup_warning: Mutex::new(None),
         })

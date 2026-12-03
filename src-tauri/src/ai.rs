@@ -51,7 +51,7 @@ struct ActiveRequest {
 impl AiManager {
     pub fn new() -> Self {
         let client = Client::builder()
-            .user_agent("LiteAsk/0.2.0")
+            .user_agent(concat!("Highlight-Assistant/", env!("CARGO_PKG_VERSION")))
             .http2_adaptive_window(true)
             .tcp_keepalive(Some(Duration::from_secs(30)))
             .connect_timeout(Duration::from_secs(12))
@@ -205,7 +205,7 @@ impl AiManager {
             body["reasoning_effort"] = serde_json::Value::String("none".to_string());
         }
 
-        let session_id = format!("ses_liteask_test_{}", uuid::Uuid::new_v4());
+        let session_id = format!("ses_highlight_test_{}", uuid::Uuid::new_v4());
         let started = std::time::Instant::now();
         let mut req = self.client.post(&endpoint).json(&body);
         if !settings.api_key.trim().is_empty() {
@@ -554,6 +554,50 @@ fn truncate(s: &str, max_chars: usize) -> String {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn model_requests_send_current_app_identity() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Instant;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let server = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+                        std::thread::sleep(Duration::from_millis(10)),
+                    Err(error) => panic!("local request did not arrive: {error}"),
+                }
+            };
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            socket.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0; 1024];
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                let read = socket.read(&mut buffer).unwrap();
+                assert!(read > 0 && request.len() + read <= 16384);
+                request.extend_from_slice(&buffer[..read]);
+            }
+            let body = r#"{"data":[{"id":"test-model"}]}"#;
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            String::from_utf8(request).unwrap()
+        });
+
+        let models = AiManager::new().fetch_models(&format!("http://{address}/v1"), "").await;
+        let request = server.join().unwrap();
+        assert_eq!(models.unwrap(), vec!["test-model"]);
+        let agent = request.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("user-agent").then(|| value.trim())
+        }).expect("User-Agent header");
+        assert_eq!(agent, format!("Highlight-Assistant/{}", env!("CARGO_PKG_VERSION")));
+        assert!(!request.to_ascii_lowercase().contains("liteask"));
+    }
+
     #[test]
     fn additional_translation_languages_do_not_fall_back_to_chinese() {
         for (code, name) in [("zh-TW", "繁體中文"), ("ko", "韩语"), ("fr", "法语"), ("de", "德语"), ("es", "西班牙语"), ("it", "意大利语"), ("pt", "葡萄牙语"), ("ru", "俄语")] {
@@ -634,7 +678,7 @@ mod tests {
             .post(&endpoint)
             .bearer_auth(settings.api_key.trim())
             .header("Accept", "text/event-stream")
-            .header("x-opencode-session", format!("ses_liteask_rust_test_{}", uuid::Uuid::new_v4()))
+            .header("x-opencode-session", format!("ses_highlight_rust_test_{}", uuid::Uuid::new_v4()))
             .json(&payload)
             .send()
             .await
