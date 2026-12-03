@@ -88,25 +88,31 @@ impl Registry {
 #[derive(Default)]
 pub struct WindowLifecycle {
     registry: Mutex<Registry>,
+    overlay_creation: tokio::sync::Mutex<()>,
     pub quick_ask_seed: Mutex<Option<String>>,
     pub update_pending: AtomicBool,
 }
 
 pub async fn overlay(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
-    if let Some(window) = app.get_webview_window(label) { return Ok(window); }
+    let lifecycle = app.state::<WindowLifecycle>();
+    let _creation = lifecycle.overlay_creation.lock().await;
+    if let Some(window) = app.get_webview_window(label) {
+        if let Some(entry) = lifecycle.registry.lock().entries.get_mut(label) {
+            entry.suspended = false;
+            entry.hidden_since = None;
+        }
+        resume(&window);
+        return Ok(window);
+    }
+    lifecycle.registry.lock().prepare(label);
     let handle = app.clone();
     let label = label.to_string();
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut config = handle.config().app.windows.iter().find(|window| window.label == label)
-            .cloned().ok_or("找不到截图窗口配置")?;
-        config.create = true;
-        config.visible = false;
-        let window = WebviewWindowBuilder::from_config(&handle, &config).and_then(|builder| builder.build())
-            .map_err(|error| format!("无法打开截图窗口：{error}"))?;
-        if label == crate::region::LABEL { crate::region::configure_overlay(&handle, &window); }
-        else { crate::screenshot::configure_overlay(&handle, &window); }
-        Ok(window)
-    }).await.map_err(|error| error.to_string())?
+    let create_label = label.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || create(&handle, &create_label))
+        .await.map_err(|error| error.to_string()).and_then(|result| result);
+    if result.is_ok() { lifecycle.registry.lock().complete(&label, true); }
+    else { lifecycle.registry.lock().remove(&label); }
+    result
 }
 
 pub fn request(app: &AppHandle, label: &str) {
@@ -147,6 +153,8 @@ fn create(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
     config.visible = false;
     let window = WebviewWindowBuilder::from_config(app, &config).and_then(|builder| builder.build())
         .map_err(|error| format!("无法打开窗口：{error}"))?;
+    if label == crate::region::LABEL { crate::region::configure_overlay(app, &window); }
+    if label == crate::screenshot::OVERLAY_LABEL { crate::screenshot::configure_overlay(app, &window); }
     if label == "toolbar" || label == "quick-ask" {
         selection::configure_floating_window(&window, label == "toolbar");
     }
@@ -170,6 +178,7 @@ fn create(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
             api.prevent_close();
             if let Some(window) = handle.get_webview_window(&label) { let _ = window.hide(); }
         }
+        WindowEvent::CloseRequested { .. } if label == "screenshot" || label == "capture" => {},
         WindowEvent::CloseRequested { api, .. } => {
             let lifecycle = handle.state::<WindowLifecycle>();
             let mut registry = lifecycle.registry.lock();
@@ -249,12 +258,17 @@ pub fn start_idle_maintenance(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(350)).await;
         if handle.state::<AppState>().settings.lock().selection_enabled { prepare(&handle, "toolbar"); }
+        if cfg!(target_os = "windows") {
+            tokio::time::sleep(Duration::from_millis(650)).await;
+            if let Err(error) = overlay(&handle, "screenshot").await { eprintln!("[screenshot] prepare: {error}"); }
+        }
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
-            for label in ["toolbar", "quick-ask"] {
+            for label in ["toolbar", "quick-ask", "screenshot"] {
                 let Some(window) = handle.get_webview_window(label) else { continue; };
                 let visible = window.is_visible().unwrap_or(true);
-                let streaming = handle.state::<AppState>().ai.is_running_for(label);
+                let streaming = handle.state::<AppState>().ai.is_running_for(label)
+                    || label == "screenshot" && crate::screenshot::is_active(&handle);
                 let suspend = handle.state::<WindowLifecycle>().registry.lock()
                     .should_suspend(label, Instant::now(), visible, streaming);
                 if suspend { suspend_hidden(&handle, &window); }

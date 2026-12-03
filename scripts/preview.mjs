@@ -64,6 +64,15 @@ const finishShot = async (pixels, headers) => {
   const action = headers["x-screenshot-action"];
   const width = Number(headers["x-screenshot-width"]), height = Number(headers["x-screenshot-height"]);
   if (!shot || String(shot.id) !== headers["x-screenshot-session"]) throw new Error("截图已结束");
+  if (headers["x-screenshot-original"] === "true") {
+    const source = new Uint8Array(await renderBackdrop(shot.width, shot.height));
+    const left = Number(headers["x-screenshot-left"]), top = Number(headers["x-screenshot-top"]);
+    pixels = new Uint8Array(width * height * 4);
+    for (let row = 0; row < height; row++) {
+      const offset = ((top + row) * shot.width + left) * 4;
+      pixels.set(source.subarray(offset, offset + width * 4), row * width * 4);
+    }
+  }
   if (pixels.length !== width * height * 4) throw new Error("截图数据与选区大小不一致");
   shot = null;
   if (action === "pin") { pin = { width, height, rgba: pixels.slice().buffer }; pinSize = null; location.hash = "/pin"; return null; }
@@ -104,6 +113,9 @@ mockIPC(async (command, payload = {}) => {
     case "get_platform": return "windows";
     case "get_settings": return structuredClone(settings);
     case "action_window_ready": return structuredClone(actionContext);
+    case "get_action_image": return actionContext?.image ?? null;
+    case "lazy_window_ready":
+    case "action_window_presented": return;
     case "get_startup_warning": return null;
     case "check_for_updates": {
       const mode = new URLSearchParams(location.search).get("updatePreview") ?? "new";

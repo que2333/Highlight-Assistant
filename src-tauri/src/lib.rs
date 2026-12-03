@@ -314,6 +314,12 @@ fn action_window_ready(window: WebviewWindow, state: State<'_, AppState>) -> Res
 }
 
 #[tauri::command]
+async fn get_action_image(window: WebviewWindow, state: State<'_, AppState>) -> Result<String, String> {
+    let source = state.action_windows.lock().context(window.label())?.image.ok_or("当前窗口没有截图")?;
+    Ok(source.resolve().await?.as_ref().clone())
+}
+
+#[tauri::command]
 fn action_window_presented(window: WebviewWindow, state: State<'_, AppState>) {
     state.action_windows.lock().presented(window.label());
 }
@@ -419,8 +425,8 @@ async fn trigger_selection_action(
         settings.explain_reasoning_effort.clone()
     };
 
-    let context = ActionOpenPayload { action, text, target_lang, reasoning_effort, pinned: settings.auto_pin, image: None };
-    open_action_context(&app, context).await
+    let context = ActionOpenPayload { action, text, target_lang, reasoning_effort, pinned: settings.auto_pin, has_image: false, image: None };
+    open_action_context(&app, context).await.map(|_| ())
 }
 
 pub(crate) fn prepare_action_window(app: &AppHandle) {
@@ -444,7 +450,7 @@ pub(crate) fn prepare_action_window(app: &AppHandle) {
     });
 }
 
-pub(crate) async fn open_action_context(app: &AppHandle, context: ActionOpenPayload) -> Result<(), String> {
+pub(crate) async fn open_action_context(app: &AppHandle, context: ActionOpenPayload) -> Result<String, String> {
     let started = std::time::Instant::now();
     let settings = app.state::<AppState>().settings.lock().clone();
     let prepared = app.state::<AppState>().action_windows.lock().claim_prepared(context.clone());
@@ -460,7 +466,7 @@ pub(crate) async fn open_action_context(app: &AppHandle, context: ActionOpenPayl
         let window = app.get_webview_window(&label).ok_or("结果窗口已关闭，请重试")?;
         present_action_window(app, &window, &settings);
         eprintln!("[action-window] prepared=true shown_ms={}", started.elapsed().as_millis());
-        return Ok(());
+        return Ok(label);
     }
     let label = format!("action-{}", Uuid::new_v4());
     app.state::<AppState>().action_windows.lock().insert(label.clone(), context);
@@ -478,10 +484,14 @@ pub(crate) async fn open_action_context(app: &AppHandle, context: ActionOpenPayl
     };
     present_action_window(app, &action_win, &settings);
     eprintln!("[action-window] prepared=false shown_ms={}", started.elapsed().as_millis());
-    Ok(())
+    Ok(label)
 }
 
 fn present_action_window(app: &AppHandle, action_win: &WebviewWindow, settings: &AppSettings) {
+    let context = app.state::<AppState>().action_windows.lock().context(action_win.label());
+    if context.as_ref().is_ok_and(|context| context.has_image) && screenshot::is_active(app) {
+        screenshot::end_session(app, None);
+    }
     let (width, height) = action_window_size(&settings);
     let _ = action_win.set_size(tauri::LogicalSize::new(width, height));
     let _ = action_win.set_always_on_top(settings.auto_pin);
@@ -489,7 +499,7 @@ fn present_action_window(app: &AppHandle, action_win: &WebviewWindow, settings: 
     else { let _ = action_win.center(); }
     selection::activate_and_focus_window(&action_win, true);
     let _ = action_win.set_always_on_top(settings.auto_pin);
-    if let Ok(context) = app.state::<AppState>().action_windows.lock().context(action_win.label()) {
+    if let Ok(context) = context {
         let _ = app.emit_to(action_win.label(), "action:open", context);
     }
 }
@@ -556,7 +566,7 @@ fn configure_action_window(app: &AppHandle, window: &WebviewWindow) {
 
 /// Run or re-run translate/explain or send follow-up question in the Action window
 #[tauri::command]
-fn run_selection_ai(
+async fn run_selection_ai(
     app: AppHandle,
     window: WebviewWindow,
     state: State<'_, AppState>,
@@ -581,15 +591,15 @@ fn run_selection_ai(
         }
     });
 
-    let image = state.action_windows.lock().context(window.label())?.image;
-    let mut messages = if image.is_some() {
+    let image_source = state.action_windows.lock().context(window.label())?.image;
+    let mut messages = if image_source.is_some() {
         AiManager::build_image_messages(&action, &target_lang)
     } else {
         AiManager::build_selection_messages(&action, &text, &target_lang, &follow_ups)
     };
-    let mut provider_id = if image.is_some() { settings.screenshot_provider_id.clone() }
+    let mut provider_id = if image_source.is_some() { settings.screenshot_provider_id.clone() }
         else if action == "translate" { settings.translate_provider_id.clone() } else { String::new() };
-    if let Some(custom) = settings.custom_actions.iter().find(|item| item.id == action).filter(|_| image.is_none()) {
+    if let Some(custom) = settings.custom_actions.iter().find(|item| item.id == action).filter(|_| image_source.is_none()) {
         messages[1].content = if custom.prompt.contains("{{text}}") { custom.prompt.replace("{{text}}", &text) } else { format!("{}\n\n{}", custom.prompt, text) };
         provider_id = custom.provider_id.clone();
     }
@@ -597,10 +607,14 @@ fn run_selection_ai(
         settings.base_url = provider.base_url.clone(); settings.api_key = provider.api_key.clone(); settings.model = provider.model.clone();
     }
 
-    let mut action_windows = state.action_windows.lock();
-    let (session_id, previous_request) = action_windows.start_request(window.label(), req_id.clone(), follow_ups.is_empty())?;
+    let (session_id, previous_request) = state.action_windows.lock().start_request(window.label(), req_id.clone(), follow_ups.is_empty())?;
     if let Some(previous_request) = previous_request { state.ai.cancel(&previous_request); }
-
+    let image = match image_source {
+        Some(source) => Some(source.resolve().await?.as_ref().clone()),
+        None => None,
+    };
+    let action_windows = state.action_windows.lock();
+    if !action_windows.request_is_current(window.label(), &req_id) { return Ok(req_id); }
     state.ai.start_stream(
         app.clone(),
         window.label().to_string(),
@@ -671,6 +685,7 @@ fn run_quick_ask_ai(
 
 #[tauri::command]
 fn cancel_ai(state: State<'_, AppState>, request_id: String) {
+    state.action_windows.lock().cancel_request(&request_id);
     state.ai.cancel(&request_id);
 }
 
@@ -962,6 +977,7 @@ pub fn run() {
             updates::check_for_updates,
             get_settings,
             action_window_ready,
+            get_action_image,
             action_window_presented,
             prepare_selection_action,
             get_startup_warning,

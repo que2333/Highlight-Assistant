@@ -64,7 +64,7 @@ export function ScreenshotWindow() {
     updateEditor(emptyEditor()); updateText(null);
     setSession(null); setSelection(null); setSelectedId(null); setDragMode(null); setDraft(null); setTool(null); setPopover(false);
     setPointer(null); setOverToolbar(false); setHovered(null); setToast(null); setBusy(false); setToolbarPoint(null); setQrCodes([]); setQrOverlay(false);
-    for (const canvas of [bgRef.current, workRef.current]) if (canvas) { canvas.width = 0; canvas.height = 0; }
+    for (const canvas of [bgRef.current, workRef.current, magnifierRef.current]) if (canvas) { clearScreenshotEffects(canvas); canvas.width = 0; canvas.height = 0; }
   }, [updateEditor, updateText]);
   const start = useCallback(async (info: ScreenshotSession) => {
     if (loadingRef.current === info.id) return;
@@ -89,7 +89,8 @@ export function ScreenshotWindow() {
     document.body.classList.add("screenshot-body");
     const listeners = [listen<ScreenshotSession>("screenshot:start", event => void start(event.payload)), listen("screenshot:end", reset), listen<AppSettings>("settings:updated", event => setSettings(normalizeSettings(event.payload)))];
     void api.getSettings().then(value => setSettings(normalizeSettings(value))).catch(() => undefined);
-    void api.getScreenshotSession().then(info => { if (info) void start(info); }).catch(() => undefined);
+    void Promise.all(listeners).then(() => api.lazyWindowReady())
+      .then(() => api.getScreenshotSession()).then(info => { if (info) void start(info); }).catch(() => undefined);
     const resize = () => { setDpr(sourceScale.current ?? (window.devicePixelRatio || 1)); setViewport({ width: window.innerWidth, height: window.innerHeight }); }; window.addEventListener("resize", resize);
     return () => { document.body.classList.remove("screenshot-body"); window.removeEventListener("resize", resize); qrGeneration.current++; qrPending.current = null; if (hoverTimer.current) clearTimeout(hoverTimer.current); listeners.forEach(listener => void listener.then(unlisten => unlisten())); };
   }, [start, reset]);
@@ -141,7 +142,13 @@ export function ScreenshotWindow() {
   const finish = useCallback(async (action: ScreenshotAction, rect = selection) => {
     const source = bgRef.current; if (!session || !rect?.width || !rect.height || !source || busyRef.current) return;
     const finalShapes = commitText(); busyRef.current = true; setBusy(true); setSelectedId(null);
-    try { await api.finishScreenshot(session.id, action, rect, renderRegion(source, rect, finalShapes)); reset(); }
+    try {
+      const started = performance.now();
+      const original = finalShapes.length === 0;
+      const pixels = original ? new Uint8Array() : renderRegion(source, rect, finalShapes);
+      await api.finishScreenshot(session.id, action, rect, pixels, original, performance.now() - started);
+      reset();
+    }
     catch (error) { busyRef.current = false; setBusy(false); setToast({ text: String(error), error: true }); }
   }, [session, selection, commitText, reset]);
   const undo = useCallback(() => {

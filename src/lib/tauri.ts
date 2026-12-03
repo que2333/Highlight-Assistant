@@ -136,7 +136,8 @@ export interface ActionOpenPayload {
   targetLang: string;
   reasoningEffort: ReasoningEffort;
   pinned: boolean;
-  image: string | null;
+  hasImage?: boolean;
+  image?: string | null;
 }
 
 export interface AiChunkPayload {
@@ -182,6 +183,7 @@ export const api = {
   checkForUpdates: () => invoke<UpdateInfo>("check_for_updates"),
   getSettings: () => invoke<AppSettings>("get_settings"),
   actionWindowReady: () => invoke<ActionOpenPayload | null>("action_window_ready"),
+  getActionImage: () => invoke<string>("get_action_image"),
   actionWindowPresented: () => invoke<void>("action_window_presented"),
   prepareSelectionAction: (action: string) => invoke<void>("prepare_selection_action", { action }),
   getStartupWarning: () => invoke<string | null>("get_startup_warning"),
@@ -249,7 +251,7 @@ export const api = {
   deleteScreenshotLibraryItem: (path: string) => invoke<void>("delete_screenshot_library_item", { path }),
   clearScreenshotLibrary: () => invoke<void>("clear_screenshot_library"),
   openLibraryImage: (path: string, action: "pin" | "edit" | "copy" | "save", rotation = 0, flipX = false, flipY = false) => invoke<void>("open_library_image", { path, action, rotation, flipX, flipY }),
-  finishScreenshot: (id: number, action: ScreenshotAction, rect: ScreenRect, pixels: Uint8Array) =>
+  finishScreenshot: (id: number, action: ScreenshotAction, rect: ScreenRect, pixels: Uint8Array, original = false, renderMs = 0) =>
     invoke<string | null>("finish_screenshot", pixels, {
       headers: {
         "x-screenshot-session": String(id),
@@ -258,6 +260,8 @@ export const api = {
         "x-screenshot-height": String(rect.height),
         "x-screenshot-left": String(rect.x),
         "x-screenshot-top": String(rect.y),
+        "x-screenshot-original": String(original),
+        "x-screenshot-render-ms": String(Math.round(renderMs)),
       },
     }),
   getPinInfo: () => invoke<{ width: number; height: number }>("get_pin_info"),

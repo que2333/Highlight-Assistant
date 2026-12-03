@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tauri::{
     image::Image,
     ipc::{InvokeBody, Request, Response},
@@ -46,10 +47,11 @@ pub struct SessionInfo {
 struct Session {
     info: SessionInfo,
     origin: (i32, i32),
-    rgba: Vec<u8>,
+    rgba: Arc<Vec<u8>>,
     shown: bool,
     finishing: bool,
     edit_view: Option<Rect>,
+    started: Instant,
 }
 
 struct PinImage {
@@ -110,6 +112,7 @@ pub fn trigger(app: &AppHandle, delay_ms: u64) {
 }
 
 async fn begin(app: &AppHandle, delay_ms: u64) -> Result<(), String> {
+    let started = Instant::now();
     let hide_windows = app.state::<AppState>().settings.lock().screenshot_hide_windows;
     selection::set_capture_active(true);
     let mut hidden = Vec::new();
@@ -126,14 +129,21 @@ async fn begin(app: &AppHandle, delay_ms: u64) -> Result<(), String> {
     // Give the compositor time to remove hidden windows before reading the screen.
     let wait = if hidden.is_empty() { delay_ms } else { delay_ms.max(180) };
     *app.state::<ScreenshotState>().hidden.lock() = hidden;
-    if wait > 0 {
-        tokio::time::sleep(Duration::from_millis(wait)).await;
-    }
-    let (image, overlay) = tokio::join!(
-        tauri::async_runtime::spawn_blocking(capture::capture_screen),
+    let (captured, overlay) = tokio::join!(
+        async {
+            if wait > 0 { tokio::time::sleep(Duration::from_millis(wait)).await; }
+            tauri::async_runtime::spawn_blocking(move || {
+                let capture_started = Instant::now();
+                let image = capture::capture_screen()?;
+                let capture_ms = capture_started.elapsed().as_millis();
+                let windows = capture::window_rects();
+                eprintln!("[screenshot] capture_ms={capture_ms} geometry_ms={}", capture_started.elapsed().as_millis() - capture_ms);
+                Ok::<_, String>((image, windows))
+            }).await.map_err(|error| error.to_string())?
+        },
         crate::window_lifecycle::overlay(app, OVERLAY_LABEL),
     );
-    let image = image.map_err(|error| error.to_string())??;
+    let (image, windows) = captured?;
     let overlay = overlay?;
     let monitors = app
         .available_monitors()
@@ -146,18 +156,17 @@ async fn begin(app: &AppHandle, delay_ms: u64) -> Result<(), String> {
             height: monitor.size().height,
         })
         .collect();
-    let windows = tauri::async_runtime::spawn_blocking(capture::window_rects)
-        .await.map_err(|error| error.to_string())?
-        .into_iter().map(|(x, y, width, height)| Rect {
+    let windows = windows.into_iter().map(|(x, y, width, height)| Rect {
             x: x - image.x, y: y - image.y, width: width as u32, height: height as u32,
         }).collect();
     let state = app.state::<ScreenshotState>();
     let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
     let info = SessionInfo { id, width: image.width, height: image.height, monitors, windows, initial: None, scale_factor: None };
     let origin = (image.x, image.y);
-    *state.session.lock() = Some(Session { info: info.clone(), origin, rgba: image.rgba, shown: false, finishing: false, edit_view: None });
+    *state.session.lock() = Some(Session { info: info.clone(), origin, rgba: Arc::new(image.rgba), shown: false, finishing: false, edit_view: None, started });
     place_window(&overlay, origin, info.width, info.height);
     app.emit_to(OVERLAY_LABEL, "screenshot:start", info).map_err(|error| error.to_string())?;
+    eprintln!("[screenshot] dispatched_ms={}", started.elapsed().as_millis());
     arm_ready_timeout(app, id);
     Ok(())
 }
@@ -202,7 +211,7 @@ pub fn end_session(app: &AppHandle, id: Option<u64>) {
     if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
         let _ = overlay.hide();
         let _ = app.emit_to(OVERLAY_LABEL, "screenshot:end", ());
-        let _ = overlay.destroy();
+        let _ = overlay.set_size(PhysicalSize::new(400, 300));
     }
     let hidden = std::mem::take(&mut *state.hidden.lock());
     for label in hidden {
@@ -239,7 +248,7 @@ pub async fn get_screenshot_image(state: State<'_, ScreenshotState>, id: u64) ->
         .filter(|session| session.info.id == id && !session.rgba.is_empty())
         .map(|session| session.rgba.clone())
         .ok_or("截图已结束")?;
-    Ok(Response::new(rgba))
+    Ok(Response::new(rgba.as_ref().clone()))
 }
 
 #[tauri::command]
@@ -248,6 +257,7 @@ pub fn screenshot_ready(app: AppHandle, state: State<'_, ScreenshotState>, id: u
         let mut guard = state.session.lock();
         let session = guard.as_mut().filter(|session| session.info.id == id).ok_or("截图已结束")?;
         session.shown = true;
+        eprintln!("[screenshot] interactive_ms={}", session.started.elapsed().as_millis());
         match session.edit_view {
             Some(view) => ((view.x, view.y), view.width, view.height),
             None => (session.origin, session.info.width, session.info.height),
@@ -269,24 +279,26 @@ pub fn cancel_screenshot(app: AppHandle, id: u64) {
 
 #[tauri::command]
 pub async fn detect_screenshot_qr(app: AppHandle, id: u64, rect: crate::region::InputRect) -> Result<Vec<QrCode>, String> {
-    let (width, height, pixels) = {
+    let (width, height, source_width, source) = {
         let state = app.state::<ScreenshotState>();
         let guard = state.session.lock();
         let session = guard.as_ref().filter(|session| session.info.id == id).ok_or("截图已结束")?;
         if rect.x < 0 || rect.y < 0 || rect.width == 0 || rect.height == 0
             || rect.x as u64 + rect.width as u64 > session.info.width as u64
             || rect.y as u64 + rect.height as u64 > session.info.height as u64 { return Err("二维码选区无效".to_string()); }
-        let mut pixels = Vec::with_capacity(rect.width as usize * rect.height as usize);
+        (rect.width as usize, rect.height as usize, session.info.width, session.rgba.clone())
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut pixels = Vec::with_capacity(width * height);
         for row in rect.y as u32..rect.y as u32 + rect.height {
             for column in rect.x as u32..rect.x as u32 + rect.width {
-                let offset = (row as usize * session.info.width as usize + column as usize) * 4;
-                let pixel = &session.rgba[offset..offset + 3];
+                let offset = (row as usize * source_width as usize + column as usize) * 4;
+                let pixel = &source[offset..offset + 3];
                 pixels.push(((pixel[0] as u32 * 299 + pixel[1] as u32 * 587 + pixel[2] as u32 * 114) / 1000) as u8);
             }
         }
-        (rect.width as usize, rect.height as usize, pixels)
-    };
-    tauri::async_runtime::spawn_blocking(move || decode_qr(width, height, &pixels)).await.map_err(|error| error.to_string())
+        decode_qr(width, height, &pixels)
+    }).await.map_err(|error| error.to_string())
 }
 
 fn decode_qr(width: usize, height: usize, pixels: &[u8]) -> Vec<QrCode> {
@@ -347,50 +359,94 @@ pub fn validate_rgba(length: usize, width: u32, height: u32) -> Result<(), Strin
     Ok(())
 }
 
+fn crop_pixels(source: &[u8], source_width: u32, source_height: u32, rect: Rect) -> Result<Vec<u8>, String> {
+    validate_rgba(source.len(), source_width, source_height)?;
+    if rect.x < 0 || rect.y < 0 || rect.width == 0 || rect.height == 0
+        || rect.x as u64 + rect.width as u64 > source_width as u64
+        || rect.y as u64 + rect.height as u64 > source_height as u64 {
+        return Err("截图选区超出图片范围".into());
+    }
+    let row_bytes = rect.width as usize * 4;
+    let mut pixels = Vec::with_capacity(row_bytes * rect.height as usize);
+    for row in rect.y as usize..rect.y as usize + rect.height as usize {
+        let offset = (row * source_width as usize + rect.x as usize) * 4;
+        pixels.extend_from_slice(&source[offset..offset + row_bytes]);
+    }
+    Ok(pixels)
+}
+
 /// Receives the composited selection (raw RGBA body) and copies, saves or pins it.
 #[tauri::command]
 pub async fn finish_screenshot(app: AppHandle, request: Request<'_>) -> Result<Option<String>, String> {
+    let started = Instant::now();
     let id: u64 = number(&request, "x-screenshot-session")?;
     let action = header(&request, "x-screenshot-action")?.to_string();
     let width: u32 = number(&request, "x-screenshot-width")?;
     let height: u32 = number(&request, "x-screenshot-height")?;
     let left: i32 = number(&request, "x-screenshot-left")?;
     let top: i32 = number(&request, "x-screenshot-top")?;
+    let original = request.headers().get("x-screenshot-original").is_some_and(|value| value == "true");
+    let render_ms = number::<u64>(&request, "x-screenshot-render-ms").unwrap_or(0);
     let InvokeBody::Raw(rgba) = request.body() else {
         return Err("截图数据格式错误".to_string());
     };
-    validate_rgba(rgba.len(), width, height)?;
+    if !original { validate_rgba(rgba.len(), width, height)?; }
     let state = app.state::<ScreenshotState>();
-    let origin = {
+    let (origin, original_pixels) = {
         let mut guard = state.session.lock();
         let session = guard.as_mut().filter(|session| session.info.id == id).ok_or("截图已结束")?;
         if session.finishing {
             return Err("正在处理截图".to_string());
         }
+        if left < 0 || top < 0 || width == 0 || height == 0
+            || left as u64 + width as u64 > session.info.width as u64
+            || top as u64 + height as u64 > session.info.height as u64 {
+            return Err("截图选区超出图片范围".into());
+        }
         session.finishing = true;
-        session.origin
+        (session.origin, original.then(|| (session.rgba.clone(), session.info.width, session.info.height)))
+    };
+    let owned_pixels = if original { Vec::new() } else { rgba.clone() };
+    let pixels = move || match original_pixels {
+        Some((source, source_width, source_height)) => crop_pixels(&source, source_width, source_height, Rect { x: left, y: top, width, height }),
+        None => Ok(owned_pixels),
     };
     let result = async { match action.as_str() {
-        "copy" => copy_image(&app, rgba, width, height).map(|_| None),
-        "save" => save_image(&app, rgba, width, height).map(Some),
-        "pin" => auto_save_image(&app, rgba, width, height).map(|_| None),
         "explain" | "translate" => {
             let settings = app.state::<AppState>().settings.lock().clone();
-            let image = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(encode_png(rgba, width, height)?));
+            let (encoded, receiver) = tokio::sync::watch::channel(None);
             crate::open_action_context(&app, crate::action_windows::ActionOpenPayload {
                 action: action.clone(), text: "截图".to_string(), target_lang: settings.translate_target_lang,
                 reasoning_effort: if action == "translate" { settings.translate_reasoning_effort } else { settings.explain_reasoning_effort },
-                pinned: settings.auto_pin, image: Some(image),
-            }).await.map(|_| None)
+                pinned: settings.auto_pin, has_image: true, image: Some(crate::action_windows::ActionImage(receiver)),
+            }).await?;
+            end_session(&app, Some(id));
+            eprintln!("[screenshot-ai] render_ms={render_ms} received_to_window_ms={} pixels={} original={original}", started.elapsed().as_millis(), width as u64 * height as u64);
+            tauri::async_runtime::spawn_blocking(move || {
+                let encoding = Instant::now();
+                let result = pixels().and_then(|rgba| encode_png(&rgba, width, height))
+                    .map(|png| Arc::new(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))));
+                eprintln!("[screenshot-ai] encode_ms={}", encoding.elapsed().as_millis());
+                encoded.send_replace(Some(result));
+            });
+            Ok(None)
+        }
+        "copy" | "save" | "pin" => {
+            let rgba = tauri::async_runtime::spawn_blocking(pixels).await.map_err(|error| error.to_string())??;
+            let path = match action.as_str() {
+                "copy" => copy_image(&app, &rgba, width, height).map(|_| None)?,
+                "save" => Some(save_image(&app, &rgba, width, height)?),
+                _ => { auto_save_image(&app, &rgba, width, height)?; None },
+            };
+            end_session(&app, Some(id));
+            if action == "pin" { open_pin(&app, rgba, width, height, origin.0 + left, origin.1 + top)?; }
+            Ok(path)
         }
         _ => Err("未知的截图操作".to_string()),
     } }.await;
     match result {
         Ok(path) => {
             end_session(&app, Some(id));
-            if action == "pin" {
-                open_pin(&app, rgba.clone(), width, height, origin.0 + left, origin.1 + top)?;
-            }
             Ok(path)
         }
         Err(error) => {
@@ -841,7 +897,7 @@ async fn begin_image_edit(app: &AppHandle, pixels: Vec<u8>, width: u32, height: 
         let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
         let rect = Rect { x: 0, y: 0, width, height };
         let info = SessionInfo { id, width, height, monitors: vec![rect], windows: vec![], initial: Some(rect), scale_factor: Some(scale) };
-        *state.session.lock() = Some(Session { info: info.clone(), origin: (view.x, view.y), rgba: pixels, shown: false, finishing: false, edit_view: Some(view) });
+        *state.session.lock() = Some(Session { info: info.clone(), origin: (view.x, view.y), rgba: Arc::new(pixels), shown: false, finishing: false, edit_view: Some(view), started: Instant::now() });
         selection::set_capture_active(true);
         let overlay = crate::window_lifecycle::overlay(app, OVERLAY_LABEL).await?;
         place_window(&overlay, (view.x, view.y), view.width, view.height);
@@ -862,6 +918,18 @@ pub async fn edit_pin(app: AppHandle, window: WebviewWindow) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unannotated_region_crops_exact_pixels_and_rejects_out_of_bounds() {
+        let pixels: Vec<u8> = (1..=12).flat_map(|value| [value, 9, 8, 255]).collect();
+        let rect = Rect { x: 1, y: 1, width: 2, height: 2 };
+        let cropped = crop_pixels(&pixels, 4, 3, rect).unwrap();
+        assert_eq!(cropped.chunks_exact(4).map(|pixel| pixel[0]).collect::<Vec<_>>(), [6, 7, 10, 11]);
+        assert!(crop_pixels(&pixels, 4, 3, Rect { x: -1, ..rect }).is_err());
+        assert!(crop_pixels(&pixels, 4, 3, Rect { width: u32::MAX, ..rect }).is_err());
+        assert!(crop_pixels(&pixels, 4, 3, Rect { y: 3, ..rect }).is_err());
+        assert!(crop_pixels(&pixels, 4, 3, Rect { width: 0, ..rect }).is_err());
+    }
 
     #[test]
     fn qr_decodes_original_pixels_and_multiple_codes() {

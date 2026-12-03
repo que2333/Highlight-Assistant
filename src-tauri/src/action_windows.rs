@@ -1,11 +1,25 @@
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use uuid::Uuid;
 
 const PREPARED_IDLE_DELAY: Duration = Duration::from_secs(15);
 type PreparationResult = Option<Result<(), String>>;
+pub type ImageResult = Option<Result<Arc<String>, String>>;
+
+#[derive(Debug, Clone)]
+pub struct ActionImage(pub watch::Receiver<ImageResult>);
+
+impl ActionImage {
+    pub async fn resolve(mut self) -> Result<Arc<String>, String> {
+        loop {
+            if let Some(result) = self.0.borrow().clone() { return result; }
+            self.0.changed().await.map_err(|_| "截图处理未完成，请重新截图".to_string())?;
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,7 +29,9 @@ pub struct ActionOpenPayload {
     pub target_lang: String,
     pub reasoning_effort: String,
     pub pinned: bool,
-    pub image: Option<String>,
+    pub has_image: bool,
+    #[serde(skip_serializing)]
+    pub image: Option<ActionImage>,
 }
 
 struct ActionWindowState {
@@ -115,6 +131,16 @@ impl ActionWindows {
         Ok((window.session_id.clone(), window.request_id.replace(request_id)))
     }
 
+    pub fn request_is_current(&self, label: &str, request_id: &str) -> bool {
+        self.windows.get(label).is_some_and(|window| window.request_id.as_deref() == Some(request_id))
+    }
+
+    pub fn cancel_request(&mut self, request_id: &str) {
+        for window in self.windows.values_mut() {
+            if window.request_id.as_deref() == Some(request_id) { window.request_id = None; }
+        }
+    }
+
     pub fn remove(&mut self, label: &str) -> Option<String> {
         if self.prepared.as_ref().is_some_and(|prepared| prepared.label == label) { self.prepared = None; }
         self.windows.remove(label).and_then(|window| window.request_id)
@@ -128,22 +154,56 @@ mod tests {
     fn context(text: &str) -> ActionOpenPayload {
         ActionOpenPayload {
             action: "explain".into(), text: text.into(), target_lang: "zh-CN".into(),
-            reasoning_effort: "low".into(), pinned: true, image: None,
+            reasoning_effort: "low".into(), pinned: true, has_image: false, image: None,
         }
     }
 
-    #[test]
-    fn screenshot_results_keep_their_own_image_for_regeneration() {
+    #[tokio::test]
+    async fn screenshot_results_keep_their_own_image_for_regeneration() {
         let mut windows = ActionWindows::default();
         let mut first = context("截图");
-        first.image = Some("data:image/png;base64,Zmlyc3Q=".into());
+        let (first_encoded, first_image) = watch::channel(None);
+        first.has_image = true;
+        first.image = Some(ActionImage(first_image));
         let mut second = context("截图");
-        second.image = Some("data:image/png;base64,c2Vjb25k".into());
+        let (_, second_image) = watch::channel(Some(Ok(Arc::new("second image".into()))));
+        second.has_image = true;
+        second.image = Some(ActionImage(second_image));
         windows.insert("image-first".into(), first);
         windows.insert("image-second".into(), second);
         windows.start_request("image-first", "translate-ja".into(), true).unwrap();
         windows.remove("image-second");
-        assert_eq!(windows.context("image-first").unwrap().image.as_deref(), Some("data:image/png;base64,Zmlyc3Q="));
+        first_encoded.send_replace(Some(Ok(Arc::new("first image".into()))));
+        let context = windows.context("image-first").unwrap();
+        let payload = serde_json::to_string(&context).unwrap();
+        assert!(payload.contains("\"hasImage\":true"));
+        assert!(!payload.contains("first image"));
+        assert_eq!(context.image.unwrap().resolve().await.unwrap().as_str(), "first image");
+    }
+
+    #[tokio::test]
+    async fn image_processing_failure_reaches_waiters_without_starting_a_text_request() {
+        let (encoded, receiver) = watch::channel(None);
+        encoded.send_replace(Some(Err("encoding failed".into())));
+        assert_eq!(ActionImage(receiver).resolve().await.unwrap_err(), "encoding failed");
+        let (encoded, receiver) = watch::channel(None);
+        drop(encoded);
+        assert!(ActionImage(receiver).resolve().await.is_err());
+    }
+
+    #[test]
+    fn canceled_replaced_or_closed_image_requests_cannot_start_after_encoding() {
+        let mut windows = ActionWindows::default();
+        windows.insert("first".into(), context("image"));
+        windows.start_request("first", "old".into(), true).unwrap();
+        windows.start_request("first", "new".into(), true).unwrap();
+        assert!(!windows.request_is_current("first", "old"));
+        assert!(windows.request_is_current("first", "new"));
+        windows.cancel_request("new");
+        assert!(!windows.request_is_current("first", "new"));
+        windows.start_request("first", "last".into(), true).unwrap();
+        windows.remove("first");
+        assert!(!windows.request_is_current("first", "last"));
     }
 
     #[test]

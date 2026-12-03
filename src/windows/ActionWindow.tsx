@@ -17,6 +17,9 @@ export function ActionWindow() {
   const [action, setAction] = useState("");
   const [source, setSource] = useState("");
   const [image, setImage] = useState<string | null>(null);
+  const [hasImage, setHasImage] = useState(false);
+  const imageAction = useRef(false);
+  const [preparingImage, setPreparingImage] = useState(false);
   const [targetLang, setTargetLang] = useState("zh-CN");
   const [effort, setEffort] = useState<ReasoningEffort>("none");
   const [pinned, setPinned] = useState(false);
@@ -41,13 +44,17 @@ export function ActionWindow() {
     autoScroll.current = true;
     setAction(nextAction); setSource(text); setTargetLang(lang); setEffort(nextEffort);
     setError(""); setCopied(false); setStreaming(true);
+    setPreparingImage(imageAction.current);
     setTurns([{ id: requestId, role: "assistant", content: "", reasoning: "" }]);
     try { await api.runSelectionAi(requestId, nextAction, text, lang, nextEffort, []); }
     catch (reason) { if (request.current === requestId) { setError(String(reason)); setStreaming(false); } }
+    finally { if (request.current === requestId) setPreparingImage(false); }
   }, []);
   useEffect(() => {
     let active = true;
     let opened = false;
+    let ready = false;
+    let pending: ActionOpenPayload | null = null;
     const apply = (value: AppSettings) => {
       if (!active) return;
       const next = normalizeSettings(value);
@@ -57,7 +64,10 @@ export function ActionWindow() {
     const open = (payload: ActionOpenPayload) => {
       // A window is assigned once. The ready reply and open event may race.
       if (!active || opened) return;
+      if (!ready) { pending = payload; return; }
       opened = true;
+      imageAction.current = payload.hasImage ?? !!payload.image;
+      setHasImage(imageAction.current);
       setImage(payload.image ?? null);
       const config = settingsRef.current;
       setPinned(payload.pinned ?? config?.autoPin ?? true); setOpacity(config?.windowOpacity ?? 100); setSession(createRequestId()); setShowOriginal(false);
@@ -76,8 +86,9 @@ export function ActionWindow() {
     void Promise.all([Promise.all(listeners), api.getSettings()]).then(async ([, value]) => {
       if (!active) return;
       apply(value);
+      ready = true;
       const context = await api.actionWindowReady();
-      if (active && context) open(context);
+      if (active && (pending || context)) open(pending ?? context!);
     }).catch((reason) => { if (active) setError(String(reason)); });
     return () => { active = false; listeners.forEach((listener) => void listener.then((unlisten) => unlisten())); if (footerTimer.current) clearTimeout(footerTimer.current); };
   }, [startRun]);
@@ -87,6 +98,13 @@ export function ActionWindow() {
     const frame = requestAnimationFrame(() => void api.actionWindowPresented().catch(() => {}));
     return () => cancelAnimationFrame(frame);
   }, [session]);
+  useEffect(() => {
+    if (!hasImage || !showOriginal || image) return;
+    let active = true;
+    void api.getActionImage().then(value => { if (active) setImage(value); })
+      .catch(reason => { if (active) setError(String(reason)); });
+    return () => { active = false; };
+  }, [hasImage, showOriginal, image]);
   useEffect(() => { if (autoScroll.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [turns, error]);
   const latest = [...turns].reverse().find((turn) => turn.role === "assistant");
   const stop = async () => { const active = request.current; request.current = ""; setStreaming(false); if (active) await api.cancelAi(active).catch((reason) => setError(String(reason))); };
@@ -110,15 +128,15 @@ export function ActionWindow() {
   const Icon = selectionAction?.icon ?? Sparkles;
   const revealFooter = () => { setFooterVisible(true); if (footerTimer.current) clearTimeout(footerTimer.current); footerTimer.current = setTimeout(() => setFooterVisible(false), 3000); };
   return <div className="window-frame" style={{ opacity: opacity / 100 }} onMouseMove={revealFooter} onFocusCapture={revealFooter}>
-    <WindowHeader label={windowLabel} title={<><Icon size={14} /><span>{image ? "截图" : ""}{selectionAction?.name ?? "划词结果"}</span></>} pinned={pinned} opacity={opacity} session={session} onPinned={setPinned} onOpacity={setOpacity} onClose={close} onError={setError} />
+    <WindowHeader label={windowLabel} title={<><Icon size={14} /><span>{hasImage ? "截图" : ""}{selectionAction?.name ?? "划词结果"}</span></>} pinned={pinned} opacity={opacity} session={session} onPinned={setPinned} onOpacity={setOpacity} onClose={close} onError={setError} />
     <div ref={scrollRef} className="window-content action-content" onScroll={() => { const element = scrollRef.current; if (element) autoScroll.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32; }}>
-      {action === "translate" && <div className="translation-controls"><span className="detected-language"><Globe2 size={13} />自动检测</span><ArrowRight size={16} className="text-[var(--text-secondary)]" /><select aria-label="翻译目标语言" className="cs-select" value={targetLang} onChange={(event) => { const lang = event.target.value; setTargetLang(lang); void api.setTranslateTarget(lang).catch((reason) => setError(String(reason))); void startRun(action, source, lang, effort); }}>{IMAGE_LANGUAGES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><button className="cs-icon-button" aria-label="翻译设置" title="翻译设置" onClick={() => void api.openSettings()}><Settings2 size={14} /></button><button className="original-toggle" aria-expanded={showOriginal} onClick={() => setShowOriginal(!showOriginal)}>{image ? (showOriginal ? "隐藏截图" : "查看截图") : (showOriginal ? "隐藏原文" : "显示原文")}<ChevronDown size={14} style={{ transform: showOriginal ? "rotate(180deg)" : undefined }} /></button></div>}
-      {image && action !== "translate" && <button className="original-toggle" onClick={() => setShowOriginal(!showOriginal)}>{showOriginal ? "隐藏截图" : "查看截图"}</button>}
-      {source && showOriginal && <div className="window-source">{image ? <img src={image} alt="当前分析的截图" style={{ maxWidth: "100%", maxHeight: 280, objectFit: "contain" }} /> : <>{source}<div className="flex justify-end"><button className="cs-icon-button" aria-label="复制原文" onClick={() => void api.copyText(source).catch((reason) => setError(String(reason)))}><Copy size={12} /></button></div></>}</div>}
+      {action === "translate" && <div className="translation-controls"><span className="detected-language"><Globe2 size={13} />自动检测</span><ArrowRight size={16} className="text-[var(--text-secondary)]" /><select aria-label="翻译目标语言" className="cs-select" value={targetLang} onChange={(event) => { const lang = event.target.value; setTargetLang(lang); void api.setTranslateTarget(lang).catch((reason) => setError(String(reason))); void startRun(action, source, lang, effort); }}>{IMAGE_LANGUAGES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><button className="cs-icon-button" aria-label="翻译设置" title="翻译设置" onClick={() => void api.openSettings()}><Settings2 size={14} /></button><button className="original-toggle" aria-expanded={showOriginal} onClick={() => setShowOriginal(!showOriginal)}>{hasImage ? (showOriginal ? "隐藏截图" : "查看截图") : (showOriginal ? "隐藏原文" : "显示原文")}<ChevronDown size={14} style={{ transform: showOriginal ? "rotate(180deg)" : undefined }} /></button></div>}
+      {hasImage && action !== "translate" && <button className="original-toggle" onClick={() => setShowOriginal(!showOriginal)}>{showOriginal ? "隐藏截图" : "查看截图"}</button>}
+      {source && showOriginal && <div className="window-source">{hasImage ? image ? <img src={image} alt="当前分析的截图" style={{ maxWidth: "100%", maxHeight: 280, objectFit: "contain" }} /> : <div className="window-loading">正在载入截图…</div> : <>{source}<div className="flex justify-end"><button className="cs-icon-button" aria-label="复制原文" onClick={() => void api.copyText(source).catch((reason) => setError(String(reason)))}><Copy size={12} /></button></div></>}</div>}
       {!source && !error && <div className="window-loading"><Loader2 size={14} className="animate-spin" />正在准备…</div>}
       {turns.map((turn, index) => <div key={turn.id} className="chat-message" data-role={turn.role}>
         {turn.role === "assistant" && settings?.showReasoning && turn.reasoning && <details className="reasoning-block"><summary>思考过程</summary><p className="whitespace-pre-wrap mt-2">{turn.reasoning}</p></details>}
-        {turn.role === "user" ? turn.content : turn.content ? <MarkdownView content={turn.content} streaming={streaming && index === turns.length - 1} /> : streaming && index === turns.length - 1 ? <div className="window-loading"><Loader2 size={14} className="animate-spin" />{turn.reasoning ? "思考中…" : "正在连接模型…"}</div> : null}
+        {turn.role === "user" ? turn.content : turn.content ? <MarkdownView content={turn.content} streaming={streaming && index === turns.length - 1} /> : streaming && index === turns.length - 1 ? <div className="window-loading"><Loader2 size={14} className="animate-spin" />{turn.reasoning ? "思考中…" : preparingImage ? "正在处理截图…" : "正在连接模型…"}</div> : null}
       </div>)}
       {error && <div role="alert" className="cs-error text-[13px] break-words"><p>{error}</p><div className="cs-input-row mt-2"><button className="cs-link" onClick={() => void startRun(action, source, targetLang, effort)}>重试</button><button className="cs-link" onClick={() => void api.openSettings()}>打开设置</button></div></div>}
     </div>

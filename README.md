@@ -56,7 +56,7 @@ npm run tauri:build    # 打包正式版
 
 ### 在 GitHub 生成 Windows exe
 
-在 Actions 中手动运行 `Build Windows exe` 工作流。完成后，`Highlight-Assistant-Windows-release` 产物包含 Release 模式的独立 `划词助手.exe` 和 NSIS `划词助手_0.4.3_x64-setup.exe` 安装包；安装后的主程序也命名为 `划词助手.exe`。默认仅构建产物；勾选 `publish_release` 后，测试和构建成功才会把当前版本的说明、EXE、安装包和 SHA-256 校验文件发布到 GitHub Releases。发布下载文件使用稳定的 `Highlight-Assistant.exe` 和 `Highlight-Assistant_0.4.3_x64-setup.exe` 文件名，并保留中文标签，避免 GitHub 自动改名破坏更新识别。发布前先更新版本号和 `CHANGELOG.md`；已发布版本不覆盖。
+在 Actions 中手动运行 `Build Windows exe` 工作流。完成后，`Highlight-Assistant-Windows-release` 产物包含 Release 模式的独立 `划词助手.exe` 和 NSIS `划词助手_0.4.4_x64-setup.exe` 安装包；安装后的主程序也命名为 `划词助手.exe`。默认仅构建产物；勾选 `publish_release` 后，测试和构建成功才会把当前版本的说明、EXE、安装包和 SHA-256 校验文件发布到 GitHub Releases。发布下载文件使用稳定的 `Highlight-Assistant.exe` 和 `Highlight-Assistant_0.4.4_x64-setup.exe` 文件名，并保留中文标签，避免 GitHub 自动改名破坏更新识别。发布前先更新版本号和 `CHANGELOG.md`；已发布版本不覆盖。
 
 设置 → 应用设置 → 版本 → 检查更新，可查看最新正式版本和更新说明，使用浏览器下载安装包。不会自动下载、安装或重启；版本检查不读取或上传供应商配置。构建使用单独配置关闭自动更新签名产物生成，不要求配置签名密钥。
 
