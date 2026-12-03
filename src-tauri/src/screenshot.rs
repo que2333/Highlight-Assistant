@@ -199,18 +199,18 @@ fn place_window(window: &WebviewWindow, origin: (i32, i32), width: u32, height: 
 /// Ends the session (only if `id` matches when given), hides the overlay and restores hidden windows.
 pub fn end_session(app: &AppHandle, id: Option<u64>) {
     let state = app.state::<ScreenshotState>();
-    {
+    let ended = {
         let mut session = state.session.lock();
         if let Some(id) = id {
             if session.as_ref().map(|session| session.info.id) != Some(id) {
                 return;
             }
         }
-        *session = None;
-    }
+        session.take().map(|session| session.info.id)
+    };
     if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
         let _ = overlay.hide();
-        let _ = app.emit_to(OVERLAY_LABEL, "screenshot:end", ());
+        if let Some(id) = ended { let _ = app.emit_to(OVERLAY_LABEL, "screenshot:end", id); }
         let _ = overlay.set_size(PhysicalSize::new(400, 300));
     }
     let hidden = std::mem::take(&mut *state.hidden.lock());
@@ -419,7 +419,7 @@ pub async fn finish_screenshot(app: AppHandle, request: Request<'_>) -> Result<O
                 action: action.clone(), text: "截图".to_string(), target_lang: settings.translate_target_lang,
                 reasoning_effort: if action == "translate" { settings.translate_reasoning_effort } else { settings.explain_reasoning_effort },
                 pinned: settings.auto_pin, has_image: true, image: Some(crate::action_windows::ActionImage(receiver)),
-            }).await?;
+            }, Some(id)).await?;
             end_session(&app, Some(id));
             eprintln!("[screenshot-ai] render_ms={render_ms} received_to_window_ms={} pixels={} original={original}", started.elapsed().as_millis(), width as u64 * height as u64);
             tauri::async_runtime::spawn_blocking(move || {

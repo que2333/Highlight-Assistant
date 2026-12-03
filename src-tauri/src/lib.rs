@@ -426,7 +426,7 @@ async fn trigger_selection_action(
     };
 
     let context = ActionOpenPayload { action, text, target_lang, reasoning_effort, pinned: settings.auto_pin, has_image: false, image: None };
-    open_action_context(&app, context).await.map(|_| ())
+    open_action_context(&app, context, None).await.map(|_| ())
 }
 
 pub(crate) fn prepare_action_window(app: &AppHandle) {
@@ -450,7 +450,7 @@ pub(crate) fn prepare_action_window(app: &AppHandle) {
     });
 }
 
-pub(crate) async fn open_action_context(app: &AppHandle, context: ActionOpenPayload) -> Result<String, String> {
+pub(crate) async fn open_action_context(app: &AppHandle, context: ActionOpenPayload, screenshot_id: Option<u64>) -> Result<String, String> {
     let started = std::time::Instant::now();
     let settings = app.state::<AppState>().settings.lock().clone();
     let prepared = app.state::<AppState>().action_windows.lock().claim_prepared(context.clone());
@@ -464,7 +464,7 @@ pub(crate) async fn open_action_context(app: &AppHandle, context: ActionOpenPayl
             return Err(error);
         }
         let window = app.get_webview_window(&label).ok_or("结果窗口已关闭，请重试")?;
-        present_action_window(app, &window, &settings);
+        present_action_window(app, &window, &settings, screenshot_id);
         eprintln!("[action-window] prepared=true shown_ms={}", started.elapsed().as_millis());
         return Ok(label);
     }
@@ -482,15 +482,15 @@ pub(crate) async fn open_action_context(app: &AppHandle, context: ActionOpenPayl
             return Err(error);
         }
     };
-    present_action_window(app, &action_win, &settings);
+    present_action_window(app, &action_win, &settings, screenshot_id);
     eprintln!("[action-window] prepared=false shown_ms={}", started.elapsed().as_millis());
     Ok(label)
 }
 
-fn present_action_window(app: &AppHandle, action_win: &WebviewWindow, settings: &AppSettings) {
+fn present_action_window(app: &AppHandle, action_win: &WebviewWindow, settings: &AppSettings, screenshot_id: Option<u64>) {
     let context = app.state::<AppState>().action_windows.lock().context(action_win.label());
-    if context.as_ref().is_ok_and(|context| context.has_image) && screenshot::is_active(app) {
-        screenshot::end_session(app, None);
+    if let Some(id) = screenshot_id {
+        screenshot::end_session(app, Some(id));
     }
     let (width, height) = action_window_size(&settings);
     let _ = action_win.set_size(tauri::LogicalSize::new(width, height));

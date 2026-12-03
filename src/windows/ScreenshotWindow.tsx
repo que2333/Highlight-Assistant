@@ -58,7 +58,8 @@ export function ScreenshotWindow() {
   const commit = useCallback((value: Shape[], before = editorRef.current.shapes) => updateEditor(commitEdit(editorRef.current, value, before)), [updateEditor]);
   const updateOptions = useCallback((value: Options) => { optionsRef.current = value; setOptions(value); }, []);
   const updateText = useCallback((value: TextDraft | null) => { textRef.current = value; setText(value); }, []);
-  const reset = useCallback(() => {
+  const reset = useCallback((id?: number) => {
+    if (id !== undefined && loadingRef.current !== id) return;
     dragRef.current = null; draftRef.current = null; busyRef.current = false; pixelsRef.current = null; loadingRef.current = 0;
     parameterBefore.current = null; nextNumber.current = 1; qrGeneration.current++; qrPending.current = null; sourceScale.current = null;
     updateEditor(emptyEditor()); updateText(null);
@@ -87,7 +88,7 @@ export function ScreenshotWindow() {
 
   useEffect(() => {
     document.body.classList.add("screenshot-body");
-    const listeners = [listen<ScreenshotSession>("screenshot:start", event => void start(event.payload)), listen("screenshot:end", reset), listen<AppSettings>("settings:updated", event => setSettings(normalizeSettings(event.payload)))];
+    const listeners = [listen<ScreenshotSession>("screenshot:start", event => void start(event.payload)), listen<number>("screenshot:end", event => reset(event.payload)), listen<AppSettings>("settings:updated", event => setSettings(normalizeSettings(event.payload)))];
     void api.getSettings().then(value => setSettings(normalizeSettings(value))).catch(() => undefined);
     void Promise.all(listeners).then(() => api.lazyWindowReady())
       .then(() => api.getScreenshotSession()).then(info => { if (info) void start(info); }).catch(() => undefined);
@@ -147,9 +148,9 @@ export function ScreenshotWindow() {
       const original = finalShapes.length === 0;
       const pixels = original ? new Uint8Array() : renderRegion(source, rect, finalShapes);
       await api.finishScreenshot(session.id, action, rect, pixels, original, performance.now() - started);
-      reset();
+      reset(session.id);
     }
-    catch (error) { busyRef.current = false; setBusy(false); setToast({ text: String(error), error: true }); }
+    catch (error) { if (loadingRef.current !== session.id) return; busyRef.current = false; setBusy(false); setToast({ text: String(error), error: true }); }
   }, [session, selection, commitText, reset]);
   const undo = useCallback(() => {
     commitText(); const next = undoEdit(editorRef.current); updateEditor(next); setSelectedId(null);
@@ -158,7 +159,7 @@ export function ScreenshotWindow() {
   }, [commitText, updateEditor, updateOptions, dpr]);
   const handoff = useCallback((target: "scroll" | "wrap") => {
     if (!session || session.initial || busyRef.current) return; busyRef.current = true; setBusy(true);
-    void api.screenshotHandoff(session.id, target, target === "scroll" ? selection : null).then(reset).catch(error => { busyRef.current = false; setBusy(false); setToast({ text: String(error), error: true }); });
+    void api.screenshotHandoff(session.id, target, target === "scroll" ? selection : null).then(() => reset(session.id)).catch(error => { if (loadingRef.current !== session.id) return; busyRef.current = false; setBusy(false); setToast({ text: String(error), error: true }); });
   }, [session, selection, reset]);
   const chooseTool = (next: Tool) => { commitText(); setSelectedId(null); setTool(next); setPopover(next !== "pipette"); setQrOverlay(false); if (next === "number") updateOptions({ ...optionsRef.current, numberValue: nextNumber.current }); };
   const savePreference = async (patch: Partial<AppSettings>) => { try { const latest = await api.getSettings(); const saved = await api.saveSettings({ ...latest, ...patch }); setSettings(normalizeSettings(saved)); } catch (error) { setToast({ text: String(error), error: true }); } };
