@@ -921,6 +921,7 @@ pub fn run() {
             window_lifecycle::finish_settings_close,
             get_platform,
             updates::check_for_updates,
+            updates::install_update,
             get_settings,
             action_window_ready,
             get_action_image,

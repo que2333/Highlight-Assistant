@@ -107,7 +107,7 @@ async fn begin(app: &AppHandle, initial: Option<(i32, i32, i32, i32)>, delay_ms:
         .into_iter()
         .map(|monitor| relative((monitor.position().x, monitor.position().y, monitor.size().width as i32, monitor.size().height as i32)))
         .collect();
-    let windows = tauri::async_runtime::spawn_blocking(capture::window_rects).await.map_err(|error| error.to_string())?;
+    let windows = tauri::async_runtime::spawn_blocking(|| capture::window_rects(false)).await.map_err(|error| error.to_string())?;
     let windows = windows.into_iter().map(relative).collect();
     let state = app.state::<RegionState>();
     let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;

@@ -56,9 +56,9 @@ npm run tauri:build    # 打包正式版
 
 ### 在 GitHub 生成 Windows exe
 
-在 Actions 中手动运行 `Build Windows exe` 工作流。完成后，`Highlight-Assistant-Windows-release` 产物包含 Release 模式的独立 `划词助手.exe` 和 NSIS `划词助手_0.4.6_x64-setup.exe` 安装包；安装后的主程序也命名为 `划词助手.exe`。默认仅构建产物；勾选 `publish_release` 后，测试和构建成功才会把当前版本的说明、EXE、安装包和 SHA-256 校验文件发布到 GitHub Releases。发布下载文件使用稳定的 `Highlight-Assistant.exe` 和 `Highlight-Assistant_0.4.6_x64-setup.exe` 文件名，并保留中文标签，避免 GitHub 自动改名破坏更新识别。发布前先更新版本号和 `CHANGELOG.md`；已发布版本不覆盖。
+在 Actions 中手动运行 `Build Windows exe` 工作流。完成后，`Highlight-Assistant-Windows-release` 产物包含 Release 模式的独立 `划词助手.exe` 和 NSIS 安装包；安装后的主程序也命名为 `划词助手.exe`。默认仅构建产物；勾选 `publish_release` 后，测试和构建成功才会把当前版本说明、EXE、安装包和 SHA-256 校验文件发布到 GitHub Releases。发布下载文件使用稳定的 `Highlight-Assistant.exe` 和版本化 Setup 名称，并保留中文标签。发布前先更新版本号和 `CHANGELOG.md`；已发布版本不覆盖。Windows 设置中的版本更新会在应用内下载并校验正式安装包，然后自动安装和重启。
 
-设置 → 应用设置 → 版本 → 检查更新，可查看最新正式版本和更新说明，使用浏览器下载安装包。不会自动下载、安装或重启；版本检查不读取或上传供应商配置。构建使用单独配置关闭自动更新签名产物生成，不要求配置签名密钥。
+设置 → 应用设置 → 版本 → 检查更新，可查看最新正式版本和更新说明。Windows 点击「立即更新」后应用内下载并校验安装包，之后自动关闭、安装和重启；其他平台可前往发布页面手动更新。版本检查不读取或上传供应商配置。
 
 Windows 安装版和独立程序共用 `%APPDATA%\LiteAsk\settings.json` 中的本机配置，沿用旧目录以保留已有设置；覆盖安装不会清空供应商和快捷键，配置文件不会随安装包分发。没有配置时，首次启动还会尝试读取本机 OpenCode Go 已有凭据。
 
@@ -72,4 +72,4 @@ Windows 安装版和独立程序共用 `%APPDATA%\LiteAsk\settings.json` 中的�
    ```bash
    git tag v0.2.1 && git push origin v0.2.1
    ```
-3. 发版工作流会构建 macOS（Apple Silicon + Intel）和 Windows 安装包；签名产物需要预先配置工作流使用的签名密钥。用户通过发布页面下载并安装版本，当前界面没有自动升级入口。
+3. 发版工作流会构建 macOS（Apple Silicon + Intel）和 Windows 安装包及 Tauri Updater 更新包；GitHub Release 同时上传 `latest.json`、`.sig` 和 macOS 更新归档。Windows 桌面版也可直接下载经 GitHub SHA-256 校验的 Setup 包、安装并重启。

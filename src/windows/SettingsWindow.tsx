@@ -113,9 +113,10 @@ export function SettingsWindow() {
     destination.splice(index < 0 ? destination.length : index, 0, id);
     void commit({ selectionActions: nextEnabled, selectionActionOrder: [...nextEnabled, ...nextDisabled] });
   };
-  const actionRow = (action: typeof actions[number], enable: boolean, index: number, group: typeof actions) => <div className="action-row" key={action.id} draggable data-disabled={!enable} data-dragging={draggedId === action.id} data-drop={dropId === action.id}
+  const actionRow = (action: typeof actions[number], enable: boolean, index: number, group: typeof actions) => <div className="action-row" key={action.id} data-disabled={!enable} data-dragging={draggedId === action.id} data-drop={dropId === action.id}
+    onPointerDown={event => { if ((event.target as HTMLElement).closest("button")) return; event.currentTarget.draggable = true; }}
     onDragStart={(event) => { event.dataTransfer.setData("text/plain", action.id); event.dataTransfer.effectAllowed = "move"; setDraggedId(action.id); }}
-    onDragEnd={() => { setDraggedId(null); setDropId(null); }} onDragOver={(event) => { event.preventDefault(); setDropId(action.id); }}
+    onDragEnd={event => { event.currentTarget.draggable = false; setDraggedId(null); setDropId(null); }} onDragOver={(event) => { event.preventDefault(); setDropId(action.id); }}
     onDrop={(event) => { event.preventDefault(); const id = event.dataTransfer.getData("text/plain"); if (actions.some((item) => item.id === id) && id !== action.id) moveAction(id, action.id, enable); setDraggedId(null); setDropId(null); }}>
     <GripVertical size={16} aria-hidden="true" className="text-[var(--text-muted)]" /><action.icon size={18} className="action-row-icon" /><span className="action-row-name">{action.name}</span>
     <div className="action-row-ops">

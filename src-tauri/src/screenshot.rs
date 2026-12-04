@@ -42,6 +42,8 @@ pub struct SessionInfo {
     pub windows: Vec<Rect>,
     pub initial: Option<Rect>,
     pub scale_factor: Option<f64>,
+    pub cursor: Option<(i32, i32)>,
+    pub select_hovered_window: bool,
 }
 
 struct Session {
@@ -85,6 +87,7 @@ pub struct ScreenshotState {
     next_id: AtomicU64,
     session: Mutex<Option<Session>>,
     hidden: Mutex<Vec<String>>,
+    restore_hidden: AtomicBool,
     pins: Mutex<HashMap<String, PinImage>>,
     library: Mutex<()>,
     qr_results: Mutex<HashMap<String, Vec<QrCode>>>,
@@ -114,6 +117,8 @@ pub fn trigger(app: &AppHandle, delay_ms: u64) {
 async fn begin(app: &AppHandle, delay_ms: u64) -> Result<(), String> {
     let started = Instant::now();
     let hide_windows = app.state::<AppState>().settings.lock().screenshot_hide_windows;
+    let restore_hidden = app.state::<ScreenshotState>().restore_hidden.swap(false, Ordering::SeqCst);
+    let hide_windows = hide_windows || restore_hidden;
     selection::set_capture_active(true);
     let mut hidden = Vec::new();
     if hide_windows {
@@ -134,16 +139,17 @@ async fn begin(app: &AppHandle, delay_ms: u64) -> Result<(), String> {
             if wait > 0 { tokio::time::sleep(Duration::from_millis(wait)).await; }
             tauri::async_runtime::spawn_blocking(move || {
                 let capture_started = Instant::now();
+                let cursor = capture::cursor_position();
                 let image = capture::capture_screen()?;
                 let capture_ms = capture_started.elapsed().as_millis();
-                let windows = capture::window_rects();
+                let windows = capture::window_rects(!hide_windows);
                 eprintln!("[screenshot] capture_ms={capture_ms} geometry_ms={}", capture_started.elapsed().as_millis() - capture_ms);
-                Ok::<_, String>((image, windows))
+                Ok::<_, String>((image, windows, cursor))
             }).await.map_err(|error| error.to_string())?
         },
         crate::window_lifecycle::overlay(app, OVERLAY_LABEL),
     );
-    let (image, windows) = captured?;
+    let (image, windows, cursor) = captured?;
     let overlay = overlay?;
     let monitors = app
         .available_monitors()
@@ -161,7 +167,12 @@ async fn begin(app: &AppHandle, delay_ms: u64) -> Result<(), String> {
         }).collect();
     let state = app.state::<ScreenshotState>();
     let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
-    let info = SessionInfo { id, width: image.width, height: image.height, monitors, windows, initial: None, scale_factor: None };
+    let cursor = cursor.and_then(|(x, y)| {
+        let x = x - image.x; let y = y - image.y;
+        (x >= 0 && y >= 0 && x < image.width as i32 && y < image.height as i32).then_some((x, y))
+    });
+    let select_hovered_window = !hide_windows;
+    let info = SessionInfo { id, width: image.width, height: image.height, monitors, windows, initial: None, scale_factor: None, cursor, select_hovered_window };
     let origin = (image.x, image.y);
     *state.session.lock() = Some(Session { info: info.clone(), origin, rgba: Arc::new(image.rgba), shown: false, finishing: false, edit_view: None, started });
     place_window(&overlay, origin, info.width, info.height);
@@ -897,7 +908,7 @@ async fn begin_image_edit(app: &AppHandle, pixels: Vec<u8>, width: u32, height: 
             width: (view_width * monitor_scale).round() as u32, height: (view_height * monitor_scale).round() as u32 };
         let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
         let rect = Rect { x: 0, y: 0, width, height };
-        let info = SessionInfo { id, width, height, monitors: vec![rect], windows: vec![], initial: Some(rect), scale_factor: Some(scale) };
+        let info = SessionInfo { id, width, height, monitors: vec![rect], windows: vec![], initial: Some(rect), scale_factor: Some(scale), cursor: None, select_hovered_window: false };
         *state.session.lock() = Some(Session { info: info.clone(), origin: (view.x, view.y), rgba: Arc::new(pixels), shown: false, finishing: false, edit_view: Some(view), started: Instant::now() });
         selection::set_capture_active(true);
         let overlay = crate::window_lifecycle::overlay(app, OVERLAY_LABEL).await?;

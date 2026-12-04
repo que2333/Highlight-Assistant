@@ -1,6 +1,6 @@
 [package]
 name = "liteask"
-version = "0.4.6"
+version = "0.4.7"
 description = "Lightweight AI selection assistant and Quick Ask popup"
 authors = ["LiteAsk"]
 edition = "2021"
@@ -30,6 +30,7 @@ semver = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "http2", "charset", "system-proxy"] }
 futures-util = "0.3"
+sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 dirs = "6"
 parking_lot = "0.12"

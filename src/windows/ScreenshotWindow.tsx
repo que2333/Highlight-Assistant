@@ -78,9 +78,10 @@ export function ScreenshotWindow() {
       clearScreenshotEffects(canvas);
       canvas.getContext("2d")!.putImageData(new ImageData(pixels, info.width, info.height), 0, 0);
       pixelsRef.current = pixels; draftRef.current = null; nextNumber.current = 1; sourceScale.current = info.scaleFactor ?? null;
+      const initialSelection = info.initial ?? (info.selectHoveredWindow && info.cursor ? windowAt(info.windows, info.monitors, { x: info.cursor[0], y: info.cursor[1] }, info.width, info.height) : null);
       flushSync(() => {
-        updateEditor(emptyEditor()); updateText(null); setSelectedId(null); setSelection(info.initial ?? null); setDraft(null); setTool(null); setPopover(false);
-        setToast(null); setToolbarPoint(null); setQrCodes([]); setQrOverlay(false); setDpr(info.scaleFactor ?? (window.devicePixelRatio || 1)); setSession(info);
+        updateEditor(emptyEditor()); updateText(null); setSelectedId(null); setSelection(initialSelection); setDraft(null); setTool(null); setPopover(false);
+        setToast(null); setToolbarPoint(null); setQrCodes([]); setQrOverlay(false); setPointer(info.cursor ? { x: info.cursor[0], y: info.cursor[1] } : null); setDpr(info.scaleFactor ?? (window.devicePixelRatio || 1)); setSession(info);
       });
       await api.screenshotReady(info.id);
     } catch (error) { if (loadingRef.current !== info.id) return; console.error(error); void api.cancelScreenshot(info.id).catch(() => undefined); reset(); }

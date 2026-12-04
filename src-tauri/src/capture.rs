@@ -294,23 +294,27 @@ pub fn cursor_position() -> Option<(i32, i32)> {
     None
 }
 
-/// Visible top-level windows of other processes, top-most first, as physical `(x, y, width, height)`.
+/// Visible top-level windows, top-most first, as physical `(x, y, width, height)`.
 #[cfg(target_os = "windows")]
-pub fn window_rects() -> Vec<(i32, i32, i32, i32)> {
+pub fn window_rects(include_current_process: bool) -> Vec<(i32, i32, i32, i32)> {
     use windows::core::BOOL;
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows::Win32::System::Threading::GetCurrentProcessId;
-    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW};
 
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
-        let list = &mut *(data.0 as *mut Vec<(i32, i32, i32, i32)>);
+        let (include_current_process, list) = &mut *(data.0 as *mut (bool, Vec<(i32, i32, i32, i32)>));
         if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
             return BOOL(1);
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == GetCurrentProcessId() {
+        if !*include_current_process && pid == GetCurrentProcessId() {
+            return BOOL(1);
+        }
+        if *include_current_process && pid == GetCurrentProcessId()
+            && GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW.0 as isize != 0 {
             return BOOL(1);
         }
         let mut cloaked = 0u32;
@@ -336,15 +340,15 @@ pub fn window_rects() -> Vec<(i32, i32, i32, i32)> {
         BOOL(1)
     }
 
-    let mut list: Vec<(i32, i32, i32, i32)> = Vec::new();
+    let mut data = (include_current_process, Vec::<(i32, i32, i32, i32)>::new());
     unsafe {
-        let _ = EnumWindows(Some(collect), LPARAM(&mut list as *mut _ as isize));
+        let _ = EnumWindows(Some(collect), LPARAM(&mut data as *mut _ as isize));
     }
-    list
+    data.1
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn window_rects() -> Vec<(i32, i32, i32, i32)> {
+pub fn window_rects(_include_current_process: bool) -> Vec<(i32, i32, i32, i32)> {
     Vec::new()
 }
 

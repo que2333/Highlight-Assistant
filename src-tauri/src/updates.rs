@@ -1,6 +1,11 @@
 use reqwest::{Client, StatusCode, Url};
 use semver::Version;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs;
+#[cfg(target_os = "windows")]
+use std::process::Command;
+use tauri::Emitter;
 use std::time::Duration;
 
 const REPOSITORY_PATH: &str = "/que2333/Highlight-Assistant/releases/";
@@ -31,7 +36,7 @@ enum ReleaseStatus { UpdateAvailable, UpToDate, Ahead }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DownloadInfo { name: String, url: String, size: u64 }
+struct DownloadInfo { name: String, url: String, size: u64, sha256: Option<String> }
 
 #[derive(Deserialize)]
 struct GitHubRelease {
@@ -46,7 +51,7 @@ struct GitHubRelease {
 }
 
 #[derive(Deserialize)]
-struct GitHubAsset { name: String, browser_download_url: String, state: String, size: u64 }
+struct GitHubAsset { name: String, browser_download_url: String, state: String, size: u64, digest: Option<String> }
 
 fn release_url(value: &str, kind: &str) -> bool {
     Url::parse(value).is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("github.com")
@@ -65,7 +70,8 @@ fn release_info(release: GitHubRelease, current: &Version, platform: &str, arch:
     } else { vec![] };
     let download = release.assets.into_iter().find(|asset| installers.contains(&asset.name)
         && asset.state == "uploaded" && asset.size > 0 && release_url(&asset.browser_download_url, "download"))
-        .map(|asset| DownloadInfo { name: asset.name, url: asset.browser_download_url, size: asset.size });
+        .map(|asset| DownloadInfo { name: asset.name, url: asset.browser_download_url, size: asset.size,
+            sha256: asset.digest.and_then(|digest| digest.strip_prefix("sha256:").map(str::to_ascii_lowercase)) });
     let status = match version.cmp_precedence(current) {
         std::cmp::Ordering::Greater => ReleaseStatus::UpdateAvailable,
         std::cmp::Ordering::Equal => ReleaseStatus::UpToDate,
@@ -76,6 +82,46 @@ fn release_info(release: GitHubRelease, current: &Version, platform: &str, arch:
         version: version.to_string(), notes: release.body.unwrap_or_default(), published_at: release.published_at,
         page_url: release.html_url, status, download,
     })
+}
+
+#[tauri::command]
+#[cfg(target_os = "windows")]
+pub async fn install_update(app: tauri::AppHandle, window: tauri::WebviewWindow, url: String, sha256: String, size: u64) -> Result<(), String> {
+    if window.label() != "settings" { return Err("请从版本更新窗口安装".into()); }
+    if !release_url(&url, "download") || sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) || !(1024..=200 * 1024 * 1024).contains(&size) {
+        return Err("安装包信息无效，请重新检查更新".into());
+    }
+    let client = Client::builder().user_agent(format!("Highlight-Assistant/{}", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(300)).build().map_err(connection_error)?;
+    let mut response = client.get(&url).send().await.map_err(connection_error)?;
+    if !response.status().is_success() { return Err("下载更新失败，请稍后重试".into()); }
+    if response.content_length().is_some_and(|length| length != size) { return Err("安装包大小与发布信息不符，已取消更新".into()); }
+    let mut bytes = Vec::with_capacity(size as usize);
+    let mut hasher = Sha256::new();
+    while let Some(chunk) = response.chunk().await.map_err(connection_error)? {
+        bytes.extend_from_slice(&chunk);
+        hasher.update(&chunk);
+        if bytes.len() as u64 > size { return Err("下载文件超过预期大小，已取消更新".into()); }
+        let _ = app.emit_to("settings", "update:download-progress", serde_json::json!({ "downloaded": bytes.len(), "total": size }));
+    }
+    if bytes.len() as u64 != size || format!("{:x}", hasher.finalize()) != sha256.to_ascii_lowercase() {
+        return Err("安装包校验失败，已取消更新".into());
+    }
+    let current = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|_| "无法读取当前版本".to_string())?;
+    let installer = std::env::temp_dir().join(format!("Highlight-Assistant-Update-{current}.exe"));
+    fs::write(&installer, bytes).map_err(|error| format!("无法保存更新文件：{error}"))?;
+    Command::new(&installer).args(["/P", "/R"]).spawn().map_err(|error| {
+        let _ = fs::remove_file(&installer);
+        format!("无法启动安装程序：{error}")
+    })?;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+#[cfg(not(target_os = "windows"))]
+pub async fn install_update(_app: tauri::AppHandle, _window: tauri::WebviewWindow, _url: String, _sha256: String, _size: u64) -> Result<(), String> {
+    Err("此平台暂不支持应用内安装，请前往发布页面下载更新".into())
 }
 
 fn connection_error(error: reqwest::Error) -> String {
@@ -115,7 +161,7 @@ mod tests {
         serde_json::from_value(serde_json::json!({
             "tag_name": format!("v{version}"), "name": null, "body": "修复与改进", "html_url": format!("https://github.com/que2333/Highlight-Assistant/releases/tag/v{version}"),
             "published_at": "2026-12-02T08:00:00Z", "draft": false, "prerelease": false,
-            "assets": [{"name": format!("划词助手_{version}_x64-setup.exe"), "browser_download_url": format!("https://github.com/que2333/Highlight-Assistant/releases/download/v{version}/setup.exe"), "state": "uploaded", "size": 1000}]
+            "assets": [{"name": format!("划词助手_{version}_x64-setup.exe"), "browser_download_url": format!("https://github.com/que2333/Highlight-Assistant/releases/download/v{version}/setup.exe"), "state": "uploaded", "size": 1000, "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]
         })).unwrap()
     }
 

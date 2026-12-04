@@ -92,6 +92,8 @@ export interface ScreenshotSession {
   windows: ScreenRect[];
   initial?: ScreenRect | null;
   scaleFactor?: number | null;
+  cursor?: [number, number] | null;
+  selectHoveredWindow?: boolean;
 }
 
 export type ScreenshotAction = "copy" | "save" | "pin" | "explain" | "translate";
@@ -165,7 +167,7 @@ export interface UpdateInfo {
     publishedAt: string | null;
     pageUrl: string;
     status: "updateAvailable" | "upToDate" | "ahead";
-    download: { name: string; url: string; size: number } | null;
+    download: { name: string; url: string; size: number; sha256: string | null } | null;
   } | null;
 }
 
@@ -182,6 +184,7 @@ export const api = {
   finishSettingsClose: () => invoke<void>("finish_settings_close"),
   getPlatform: () => invoke<string>("get_platform"),
   checkForUpdates: () => invoke<UpdateInfo>("check_for_updates"),
+  installUpdate: (url: string, sha256: string, size: number) => invoke<void>("install_update", { url, sha256, size }),
   getSettings: () => invoke<AppSettings>("get_settings"),
   actionWindowReady: () => invoke<ActionOpenPayload | null>("action_window_ready"),
   getActionImage: () => invoke<string>("get_action_image"),
