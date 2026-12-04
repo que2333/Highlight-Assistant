@@ -586,6 +586,7 @@ body.screenshot-body { overflow: hidden; background: #000; }
 .xw-library { display: flex; flex-direction: column; height: 100%; background: var(--surface); color: var(--text-primary); }
 .tray-menu-shell { width: 100%; height: 100%; padding: 8px; box-sizing: border-box; user-select: none; overflow: hidden; }
 .tray-menu { padding: 6px; background: var(--surface); border: 1px solid var(--border-color); border-radius: 12px; box-shadow: 0 2px 8px rgb(0 0 0 / .12); outline: none; }
+.tray-menu[tabindex]:focus-visible { outline: none; }
 .tray-menu button { width: 100%; height: 36px; display: flex; align-items: center; gap: 12px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text-primary); text-align: left; font-size: 13px; font-weight: 400; }
 .tray-menu button svg { flex: none; color: var(--text-secondary); }
 .tray-menu button:hover, .tray-menu button:focus-visible { background: var(--surface-subtle); outline: none; }

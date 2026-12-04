@@ -19,7 +19,7 @@ let settings = {
   rememberWindowSize: false, autoClose: true, autoPin: true, quickAskPinned: null, windowOpacity: 100,
   selectionActionOrder: ["explain", "translate", "summarize", "search", "copy", "quote", "polish", "ask"],
   customActions: [], translateProviderId: "", searchUrl: "https://www.bing.com/search?q={{text}}",
-  screenshotShortcut: "Alt+Z", scrollScreenshotShortcut: "Alt+C", screenshotHideWindows: true, screenshotSaveDir: ""
+  screenshotShortcut: "Alt+Z", scrollScreenshotShortcut: "Alt+C", screenshotHideWindows: new URLSearchParams(location.search).get("hideWindows") !== "0", screenshotSaveDir: ""
 };
 const cancelled = new Set();
 const backslash = String.fromCharCode(92);
@@ -47,7 +47,8 @@ let shot = null;
 const ensureShot = () => {
   if (shot) return shot;
   const width = Math.round(innerWidth * devicePixelRatio), height = Math.round(innerHeight * devicePixelRatio);
-  shot = { id: ++shotId, width, height, monitors: [{ x: 0, y: 0, width, height }] };
+  const windowPreview = new URLSearchParams(location.search).get("screenshotPreview") === "window";
+  shot = { id: ++shotId, width, height, monitors: [{ x: 0, y: 0, width, height }], windows: windowPreview ? [{ x: Math.round(width * .15), y: Math.round(height * .2), width: Math.round(width * .65), height: Math.round(height * .6) }] : [], cursor: windowPreview ? [Math.round(width * .5), Math.round(height * .5)] : null };
   return shot;
 };
 let pin = null;
@@ -114,7 +115,7 @@ mockIPC(async (command, payload = {}) => {
     case "get_settings": return structuredClone(settings);
     case "action_window_ready": return structuredClone(actionContext);
     case "get_action_image": return actionContext?.image ?? null;
-    case "lazy_window_ready":
+    case "lazy_window_ready": if (location.hash === "#/tray-menu") await emit("tray-menu:open"); return;
     case "action_window_presented": return;
     case "tray_menu_action": {
       const routes = { ask: "/quick-ask", screenshot: "/screenshot", images: "/screenshots", settings: "/settings" };

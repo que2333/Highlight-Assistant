@@ -93,7 +93,6 @@ export interface ScreenshotSession {
   initial?: ScreenRect | null;
   scaleFactor?: number | null;
   cursor?: [number, number] | null;
-  selectHoveredWindow?: boolean;
 }
 
 export type ScreenshotAction = "copy" | "save" | "pin" | "explain" | "translate";

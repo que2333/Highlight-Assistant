@@ -78,9 +78,10 @@ export function ScreenshotWindow() {
       clearScreenshotEffects(canvas);
       canvas.getContext("2d")!.putImageData(new ImageData(pixels, info.width, info.height), 0, 0);
       pixelsRef.current = pixels; draftRef.current = null; nextNumber.current = 1; sourceScale.current = info.scaleFactor ?? null;
-      const initialSelection = info.initial ?? (info.selectHoveredWindow && info.cursor ? windowAt(info.windows, info.monitors, { x: info.cursor[0], y: info.cursor[1] }, info.width, info.height) : null);
       flushSync(() => {
-        updateEditor(emptyEditor()); updateText(null); setSelectedId(null); setSelection(initialSelection); setDraft(null); setTool(null); setPopover(false);
+        // Captured windows are hover previews until the user clicks or drags.
+        // Only editing an existing image starts with a committed selection.
+        updateEditor(emptyEditor()); updateText(null); setSelectedId(null); setSelection(info.initial ?? null); setDraft(null); setTool(null); setPopover(false);
         setToast(null); setToolbarPoint(null); setQrCodes([]); setQrOverlay(false); setPointer(info.cursor ? { x: info.cursor[0], y: info.cursor[1] } : null); setDpr(info.scaleFactor ?? (window.devicePixelRatio || 1)); setSession(info);
       });
       await api.screenshotReady(info.id);
