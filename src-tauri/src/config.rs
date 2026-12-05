@@ -406,7 +406,7 @@ mod tests {
         assert!(settings.screenshot_provider_id.is_empty());
         assert!(settings.screenshot_manual_save_dir.is_empty());
         assert!(settings.screenshot_save_choose_path && settings.screenshot_qr_auto_open);
-        assert!(settings.screenshot_tool_shortcuts.is_empty());
+        assert_eq!(settings.screenshot_tool_shortcuts.get("explain").map(String::as_str), Some("Space"));
         assert_eq!(settings.screenshot_color_format, "hex");
         let restored: AppSettings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(restored.selection_actions, settings.selection_actions);
