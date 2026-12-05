@@ -5,7 +5,7 @@ use std::path::PathBuf;
 pub const DEFAULT_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
 pub const DEFAULT_MODEL: &str = "deepseek-v4.1-flash";
 pub const DEFAULT_PROVIDER_ID: &str = "opencode-go";
-pub const DEFAULT_QUICK_ASK_SHORTCUT: &str = "Alt+Space";
+pub const DEFAULT_QUICK_ASK_SHORTCUT: &str = "Alt+P";
 pub const DEFAULT_SCREENSHOT_SHORTCUT: &str = "Alt+Z";
 
 const LEGACY_BLACKLIST_PRESETS: &[&str] = &[
@@ -20,11 +20,11 @@ fn default_translate_effort() -> String {
 }
 
 fn default_explain_effort() -> String {
-    "low".to_string()
+    "none".to_string()
 }
 
 fn default_quick_ask_effort() -> String {
-    "medium".to_string()
+    "minimal".to_string()
 }
 
 fn default_selection_filter_mode() -> String {
@@ -32,11 +32,15 @@ fn default_selection_filter_mode() -> String {
 }
 
 fn default_selection_actions() -> Vec<String> {
-    ["explain", "translate", "search", "copy"].iter().map(|id| id.to_string()).collect()
+    ["explain", "translate", "ask", "copy"].iter().map(|id| id.to_string()).collect()
 }
 
 fn default_action_order() -> Vec<String> {
-    ["explain", "translate", "summarize", "search", "copy", "quote", "polish", "ask"].iter().map(|id| id.to_string()).collect()
+    ["explain", "translate", "ask", "copy", "search", "summarize", "quote", "polish"].iter().map(|id| id.to_string()).collect()
+}
+
+fn default_screenshot_tool_shortcuts() -> std::collections::HashMap<String, String> {
+    [("explain".to_string(), "Space".to_string())].into_iter().collect()
 }
 
 fn default_true() -> bool { true }
@@ -151,7 +155,7 @@ pub struct AppSettings {
     pub screenshot_manual_save_dir: String,
     #[serde(default = "default_true")]
     pub screenshot_save_choose_path: bool,
-    #[serde(default)]
+    #[serde(default = "default_screenshot_tool_shortcuts")]
     pub screenshot_tool_shortcuts: std::collections::HashMap<String, String>,
     #[serde(default = "default_color_format")]
     pub screenshot_color_format: String,
@@ -269,21 +273,21 @@ impl Default for AppSettings {
             blacklist_presets_removed: true,
             whitelist: Vec::new(),
             selection_filter_mode: default_selection_filter_mode(),
-            toolbar_compact: false,
+            toolbar_compact: true,
             selection_actions: default_selection_actions(),
-            launch_at_login: false,
-            show_reasoning: false,
+            launch_at_login: true,
+            show_reasoning: true,
             translate_reasoning_effort: default_translate_effort(),
             explain_reasoning_effort: default_explain_effort(),
             quick_ask_reasoning_effort: default_quick_ask_effort(),
             selection_trigger_mode: default_trigger_mode(),
             selection_shortcut: default_selection_shortcut(),
             follow_toolbar: true,
-            remember_window_size: false,
-            action_window_size: None,
+            remember_window_size: true,
+            action_window_size: Some((658.8571428571429, 505.14285714285717)),
             auto_close: true,
             auto_pin: true,
-            quick_ask_pinned: None,
+            quick_ask_pinned: Some(false),
             window_opacity: default_opacity(),
             selection_action_order: default_action_order(),
             custom_actions: Vec::new(),
@@ -291,14 +295,14 @@ impl Default for AppSettings {
             search_url: default_search_url(),
             screenshot_shortcut: default_screenshot_shortcut(),
             scroll_screenshot_shortcut: default_scroll_screenshot_shortcut(),
-            screenshot_hide_windows: true,
+            screenshot_hide_windows: false,
             screenshot_save_dir: String::new(),
             screenshot_auto_save: true,
-            screenshot_retention_days: 0,
+            screenshot_retention_days: 7,
             screenshot_provider_id: String::new(),
             screenshot_manual_save_dir: String::new(),
             screenshot_save_choose_path: true,
-            screenshot_tool_shortcuts: std::collections::HashMap::new(),
+            screenshot_tool_shortcuts: default_screenshot_tool_shortcuts(),
             screenshot_color_format: default_color_format(),
             screenshot_qr_auto_open: true,
         }
@@ -476,6 +480,24 @@ mod tests {
     #[test]
     fn new_settings_have_an_empty_blacklist() {
         assert!(AppSettings::default().blacklist.is_empty());
+    }
+
+    #[test]
+    fn fresh_install_defaults_match_user_preferences_without_machine_paths_or_custom_provider_selections() {
+        let settings = AppSettings::default();
+        assert_eq!(settings.quick_ask_shortcut, "Alt+P");
+        assert!(settings.toolbar_compact && settings.launch_at_login && settings.show_reasoning);
+        assert_eq!(settings.selection_actions, vec!["explain", "translate", "ask", "copy"]);
+        assert_eq!(settings.selection_action_order, vec!["explain", "translate", "ask", "copy", "search", "summarize", "quote", "polish"]);
+        assert_eq!(settings.explain_reasoning_effort, "none");
+        assert_eq!(settings.quick_ask_reasoning_effort, "minimal");
+        assert!(settings.remember_window_size);
+        assert_eq!(settings.quick_ask_pinned, Some(false));
+        assert!(!settings.screenshot_hide_windows);
+        assert_eq!(settings.screenshot_retention_days, 7);
+        assert_eq!(settings.screenshot_tool_shortcuts.get("explain").map(String::as_str), Some("Space"));
+        assert!(settings.screenshot_save_dir.is_empty() && settings.screenshot_manual_save_dir.is_empty());
+        assert!(settings.screenshot_provider_id.is_empty() && settings.translate_provider_id.is_empty());
     }
 
     #[test]

@@ -34,14 +34,16 @@ export const DEFAULT_ACTION_ORDER = BUILTIN_ACTIONS.map((action) => action.id);
 
 export function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
   return {
-    selectionTriggerMode: "selected", selectionShortcut: "Ctrl+Shift+Space",
-    followToolbar: true, rememberWindowSize: false, autoClose: true, autoPin: true,
-    quickAskPinned: null, blacklist: [], blacklistPresetsRemoved: true,
-    windowOpacity: 100, selectionActionOrder: DEFAULT_ACTION_ORDER, customActions: [],
+    quickAskShortcut: "Alt+P", selectionTriggerMode: "selected", selectionShortcut: "Ctrl+Shift+Space",
+    followToolbar: true, rememberWindowSize: true, actionWindowSize: [658.8571428571429, 505.14285714285717], autoClose: true, autoPin: true,
+    quickAskPinned: false, blacklist: [], blacklistPresetsRemoved: true,
+    toolbarCompact: true, selectionActions: ["explain", "translate", "ask", "copy"], launchAtLogin: true, showReasoning: true,
+    translateReasoningEffort: "none", explainReasoningEffort: "none", quickAskReasoningEffort: "minimal",
+    windowOpacity: 100, selectionActionOrder: ["explain", "translate", "ask", "copy", "search", "summarize", "quote", "polish"], customActions: [],
     translateProviderId: "", searchUrl: "https://www.bing.com/search?q={{text}}",
-    screenshotShortcut: "Alt+Z", scrollScreenshotShortcut: "Alt+C", screenshotHideWindows: true, screenshotSaveDir: "",
-    screenshotAutoSave: true, screenshotRetentionDays: 0, screenshotProviderId: "",
-    screenshotManualSaveDir: "", screenshotSaveChoosePath: true, screenshotToolShortcuts: {}, screenshotColorFormat: "hex", screenshotQrAutoOpen: true,
+    screenshotShortcut: "Alt+Z", scrollScreenshotShortcut: "Alt+C", screenshotHideWindows: false, screenshotSaveDir: "",
+    screenshotAutoSave: true, screenshotRetentionDays: 7, screenshotProviderId: "",
+    screenshotManualSaveDir: "", screenshotSaveChoosePath: true, screenshotToolShortcuts: { explain: "Space" }, screenshotColorFormat: "hex", screenshotQrAutoOpen: true,
     ...settings,
   } as AppSettings;
 }

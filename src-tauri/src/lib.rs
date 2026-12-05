@@ -875,6 +875,10 @@ pub fn run() {
 
             setup_tray(&handle)?;
 
+            let autostart = handle.autolaunch();
+            if initial_settings.launch_at_login { let _ = autostart.enable(); }
+            else { let _ = autostart.disable(); }
+
             resume_shortcuts(&handle, &initial_settings);
 
             // Initialize cross-platform selection monitor

@@ -10,16 +10,18 @@ import { emit } from "@tauri-apps/api/event";
 let settings = {
   apiKey: "", baseUrl: "https://api.example.com/v1", model: "演示模型",
   providers: [{ id: "preview", name: "演示供应商", baseUrl: "https://api.example.com/v1", apiKey: "", model: "演示模型" }, { id: "preview-secondary", name: "备用演示供应商", baseUrl: "https://api.example.com/v1", apiKey: "", model: "备用演示模型" }],
-  activeProviderId: "preview", quickAskShortcut: "Alt+Space", selectionEnabled: true,
+  activeProviderId: "preview", quickAskShortcut: "Alt+P", selectionEnabled: true,
   autoPopupOnSelect: true, translateTargetLang: "zh-CN", blacklist: [], blacklistPresetsRemoved: true,
-  whitelist: [], selectionFilterMode: "blacklist", toolbarCompact: false,
-  selectionActions: ["explain", "translate", "search", "copy"], launchAtLogin: false, showReasoning: false,
-  translateReasoningEffort: "none", explainReasoningEffort: "low", quickAskReasoningEffort: "medium",
+  whitelist: [], selectionFilterMode: "blacklist", toolbarCompact: true,
+  selectionActions: ["explain", "translate", "ask", "copy"], launchAtLogin: true, showReasoning: true,
+  translateReasoningEffort: "none", explainReasoningEffort: "none", quickAskReasoningEffort: "minimal",
   selectionTriggerMode: "selected", selectionShortcut: "Ctrl+Shift+Space", followToolbar: true,
-  rememberWindowSize: false, autoClose: true, autoPin: true, quickAskPinned: null, windowOpacity: 100,
-  selectionActionOrder: ["explain", "translate", "summarize", "search", "copy", "quote", "polish", "ask"],
+  rememberWindowSize: true, actionWindowSize: [658.8571428571429, 505.14285714285717], autoClose: true, autoPin: true, quickAskPinned: false, windowOpacity: 100,
+  selectionActionOrder: ["explain", "translate", "ask", "copy", "search", "summarize", "quote", "polish"],
   customActions: [], translateProviderId: "", searchUrl: "https://www.bing.com/search?q={{text}}",
-  screenshotShortcut: "Alt+Z", scrollScreenshotShortcut: "Alt+C", screenshotHideWindows: new URLSearchParams(location.search).get("hideWindows") !== "0", screenshotSaveDir: ""
+  screenshotShortcut: "Alt+Z", scrollScreenshotShortcut: "Alt+C", screenshotHideWindows: false, screenshotSaveDir: "",
+  screenshotAutoSave: true, screenshotRetentionDays: 7, screenshotProviderId: "", screenshotManualSaveDir: "",
+  screenshotSaveChoosePath: true, screenshotToolShortcuts: { explain: "Space" }, screenshotColorFormat: "hex", screenshotQrAutoOpen: true
 };
 const cancelled = new Set();
 const backslash = String.fromCharCode(92);

@@ -55,6 +55,7 @@ export interface AppSettings {
   selectionShortcut: string;
   followToolbar: boolean;
   rememberWindowSize: boolean;
+  actionWindowSize: [number, number] | null;
   autoClose: boolean;
   autoPin: boolean;
   quickAskPinned: boolean | null;
