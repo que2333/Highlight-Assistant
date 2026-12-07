@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+
+export type QuickAssistantAction = "ask" | "translate" | "summarize" | "explain";
 
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "max" | "default";
 
@@ -37,6 +39,11 @@ export interface AppSettings {
   providers: ProviderConfig[];
   activeProviderId: string;
   quickAskShortcut: string;
+  quickAskEnabled: boolean;
+  quickAskTrayClick: boolean;
+  quickAskReadClipboard: boolean;
+  quickAskProviderId: string;
+  quickAskTargetLang: string | null;
   selectionEnabled: boolean;
   autoPopupOnSelect: boolean;
   translateTargetLang: string;
@@ -213,7 +220,7 @@ export const api = {
   hideWindow: (label: string) => invoke<void>("hide_window", { label }),
   minimizeWindow: (label: string) => invoke<void>("minimize_window", { label }),
   resizeToolbar: (width: number, height: number) => invoke<void>("resize_toolbar", { width, height }),
-  openSettings: () => invoke<void>("open_settings"),
+  openSettings: (quickAssistant?: boolean) => invoke<void>("open_settings", { quickAssistant }),
   openExternal: (url: string) => invoke<void>("open_external", { url }),
   toggleQuickAsk: () => invoke<void>("toggle_quick_ask_cmd"),
   triggerSelectionAction: (action: string, text: string) =>
@@ -239,7 +246,10 @@ export const api = {
     messages: ChatMessage[],
     reasoningEffort: ReasoningEffort,
     providerId?: string,
-  ) => invoke<string>("run_quick_ask_ai", { requestId, messages, reasoningEffort, providerId }),
+    action?: QuickAssistantAction,
+    targetLang?: string,
+  ) => invoke<string>("run_quick_ask_ai", { requestId, messages, reasoningEffort, providerId, action, targetLang }),
+  readClipboardText: readText,
   cancelAi: (requestId: string) => invoke<void>("cancel_ai", { requestId }),
   getScreenshotSession: () => invoke<ScreenshotSession | null>("get_screenshot_session"),
   getScreenshotImage: (id: number) => invoke<ArrayBuffer>("get_screenshot_image", { id }),
@@ -276,7 +286,7 @@ export const api = {
   savePin: () => invoke<string>("save_pin"),
   getScreenshotDefaultDir: () => invoke<string>("get_screenshot_default_dir"),
   openScreenshotFolder: (manual = false) => invoke<void>("open_screenshot_folder", { manual }),
-  setTranslateTarget: (language: string) => invoke<void>("set_translate_target", { language }),
+  setTranslateTarget: (language: string, quickAsk?: boolean) => invoke<void>("set_translate_target", { language, quickAsk }),
   chooseScreenshotFolder: (manual = false) => invoke<string | null>("choose_screenshot_folder", { manual }),
   screenshotHandoff: (id: number, target: "scroll" | "wrap", rect: ScreenRect | null) =>
     invoke<void>("screenshot_handoff", { id, target, rect }),

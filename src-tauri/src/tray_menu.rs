@@ -46,8 +46,12 @@ pub fn dismiss(app: &AppHandle) {
 pub async fn run(app: &AppHandle, action: &str) -> Result<(), String> {
     match action {
         "ask" => {
-            if let Some(window) = app.get_webview_window("quick-ask") { let _ = window.unminimize(); }
-            crate::window_lifecycle::request(app, "quick-ask");
+            if app.state::<crate::AppState>().settings.lock().quick_ask_enabled {
+                if let Some(window) = app.get_webview_window("quick-ask") { let _ = window.unminimize(); }
+                crate::window_lifecycle::request(app, "quick-ask");
+            } else {
+                crate::show_settings_window(app);
+            }
         }
         "screenshot" => crate::screenshot::trigger(app, 180),
         "images" => crate::screenshot::open_screenshot_library(app.clone()).await?,

@@ -43,6 +43,12 @@ struct QuickAskSeedPayload {
     text: String,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QuickAskFocusPayload {
+    read_clipboard: bool,
+}
+
 #[tauri::command]
 fn get_platform() -> &'static str {
     std::env::consts::OS
@@ -72,6 +78,7 @@ fn save_app_settings(
 ) -> Result<AppSettings, String> {
     let old_settings = state.settings.lock().clone();
     new_settings.quick_ask_pinned = old_settings.quick_ask_pinned;
+    new_settings.quick_ask_target_lang = old_settings.quick_ask_target_lang.clone();
     new_settings.blacklist_presets_removed = old_settings.blacklist_presets_removed;
     new_settings.normalize_providers();
     let old_bindings = shortcuts::bindings(&old_settings, cfg!(target_os = "windows"));
@@ -131,6 +138,11 @@ fn save_app_settings(
     if !was_paused { refresh_shortcut_warning(&app, &new_settings); }
 
     *state.settings.lock() = new_settings.clone();
+
+    if old_settings.quick_ask_enabled && !new_settings.quick_ask_enabled {
+        state.ai.cancel_for_window("quick-ask");
+        if let Some(window) = app.get_webview_window("quick-ask") { let _ = window.hide(); }
+    }
 
     if new_settings.screenshot_retention_days != old_settings.screenshot_retention_days {
         let handle = app.clone();
@@ -271,7 +283,7 @@ fn set_action_pinned(window: WebviewWindow, state: State<'_, AppState>, pinned: 
 
 #[tauri::command]
 fn set_quick_ask_pinned(app: AppHandle, state: State<'_, AppState>, pinned: bool) -> Result<(), String> {
-    let window = app.get_webview_window("quick-ask").ok_or("找不到快捷问答窗口")?;
+    let window = app.get_webview_window("quick-ask").ok_or("找不到快捷助手窗口")?;
     let previous = state.quick_ask_pinned.swap(pinned, Ordering::SeqCst);
     if let Err(error) = window.set_always_on_top(pinned) {
         state.quick_ask_pinned.store(previous, Ordering::SeqCst);
@@ -310,7 +322,7 @@ fn action_window_presented(window: WebviewWindow, state: State<'_, AppState>) {
 #[tauri::command]
 fn prepare_selection_action(app: AppHandle, window: WebviewWindow, action: String) {
     if window.label() != "toolbar" { return; }
-    if action == "ask" || action == "quote" {
+    if (action == "ask" || action == "quote") && app.state::<AppState>().settings.lock().quick_ask_enabled {
         window_lifecycle::prepare(&app, "quick-ask");
     }
 }
@@ -360,16 +372,23 @@ fn open_external_url(url: &str) -> Result<(), String> {
 fn open_external(url: String) -> Result<(), String> { open_external_url(&url) }
 
 #[tauri::command]
-fn open_settings(app: AppHandle) {
+fn open_settings(app: AppHandle, quick_assistant: Option<bool>) {
+    if quick_assistant.unwrap_or(false) {
+        *app.state::<window_lifecycle::WindowLifecycle>().open_quick_ask_settings.lock() = true;
+    }
     show_settings_window(&app);
 }
 
 #[tauri::command]
-fn set_translate_target(app: AppHandle, state: State<'_, AppState>, language: String) -> Result<(), String> {
+fn set_translate_target(app: AppHandle, state: State<'_, AppState>, language: String, quick_ask: Option<bool>) -> Result<(), String> {
     if !["zh-CN", "zh-TW", "en", "ja", "ko", "fr", "de", "es", "it", "pt", "ru"].contains(&language.as_str()) { return Err("不支持的目标语言".to_string()); }
     let mut settings = state.settings.lock();
     let mut next = settings.clone();
-    next.translate_target_lang = language;
+    if quick_ask.unwrap_or(false) {
+        next.quick_ask_target_lang = Some(language);
+    } else {
+        next.translate_target_lang = language;
+    }
     save_settings(&next)?;
     *settings = next.clone();
     drop(settings);
@@ -392,6 +411,9 @@ async fn trigger_selection_action(
     selection::hide_toolbar(&app);
 
     if action == "ask" || action == "quote" {
+        if !app.state::<AppState>().settings.lock().quick_ask_enabled {
+            return Err("请先在设置中启用快捷助手。".into());
+        }
         toggle_quick_ask_window(&app, Some(text));
         return Ok(());
     }
@@ -621,10 +643,25 @@ fn run_quick_ask_ai(
     messages: Vec<ChatMessage>,
     reasoning_effort: Option<String>,
     provider_id: Option<String>,
+    action: Option<String>,
+    target_lang: Option<String>,
 ) -> Result<String, String> {
     let mut settings = state.settings.lock().clone();
-    if let Some(id) = provider_id.filter(|id| !id.is_empty()) {
-        let provider = settings.providers.iter().find(|provider| provider.id == id)
+    if !settings.quick_ask_enabled { return Err("请先在设置中启用快捷助手。".into()); }
+    let action = action.as_deref().unwrap_or("ask");
+    let target_lang = target_lang.as_deref()
+        .or(settings.quick_ask_target_lang.as_deref())
+        .unwrap_or(&settings.translate_target_lang);
+    let new_session = messages.len() <= 1;
+    let full_messages = AiManager::build_quick_ask_messages(action, target_lang, messages)?;
+    let default_provider = if action == "translate" && !settings.translate_provider_id.is_empty() {
+        settings.translate_provider_id.clone()
+    } else {
+        settings.quick_ask_provider_id.clone()
+    };
+    let provider_id = provider_id.filter(|id| !id.is_empty()).unwrap_or(default_provider);
+    if !provider_id.is_empty() {
+        let provider = settings.providers.iter().find(|provider| provider.id == provider_id)
             .ok_or("所选模型已被删除，请重新选择模型。")?;
         settings.base_url = provider.base_url.clone();
         settings.api_key = provider.api_key.clone();
@@ -639,18 +676,11 @@ fn run_quick_ask_ai(
 
     let session_id = {
         let mut guard = state.quick_ask_session_id.lock();
-        if messages.len() <= 1 || guard.is_empty() {
+        if new_session || guard.is_empty() {
             *guard = format!("ses_highlight_ask_{}", Uuid::new_v4());
         }
         guard.clone()
     };
-
-    let mut full_messages = Vec::with_capacity(messages.len() + 1);
-    full_messages.push(ChatMessage {
-        role: "system".to_string(),
-        content: "你是划词助手。请用清晰、准确、高效的中文（或用户提问所用语言）直接回答问题，善用简洁的 Markdown 列表和代码块。".to_string(),
-    });
-    full_messages.extend(messages);
 
     state.ai.start_stream(
         app,
@@ -677,6 +707,7 @@ fn show_settings_window(app: &AppHandle) {
 }
 
 fn toggle_quick_ask_window(app: &AppHandle, seed_text: Option<String>) {
+    if !app.state::<AppState>().settings.lock().quick_ask_enabled { return; }
     if seed_text.is_none() {
         if let Some(window) = app.get_webview_window("quick-ask") {
             if window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false) {
@@ -691,21 +722,23 @@ fn toggle_quick_ask_window(app: &AppHandle, seed_text: Option<String>) {
 }
 
 fn present_quick_ask_window(app: &AppHandle, win: &WebviewWindow) {
-    if !win.is_visible().unwrap_or(false) {
-        let _ = win.center();
-    }
     let state = app.state::<AppState>();
     let settings = state.settings.lock().clone();
+    let seed = app.state::<window_lifecycle::WindowLifecycle>().quick_ask_seed.lock().take();
+    if !settings.quick_ask_enabled { return; }
+    let opening = !win.is_visible().unwrap_or(false);
+    if opening { let _ = win.center(); }
     let pinned = settings.quick_ask_is_pinned();
     state.quick_ask_pinned.store(pinned, Ordering::SeqCst);
     selection::activate_and_focus_window(&win, true);
     let _ = win.set_always_on_top(pinned);
 
-    let seed = app.state::<window_lifecycle::WindowLifecycle>().quick_ask_seed.lock().take();
     if let Some(text) = seed {
         let _ = app.emit_to("quick-ask", "quick-ask:seed", QuickAskSeedPayload { text });
     } else {
-        let _ = app.emit_to("quick-ask", "quick-ask:focus", ());
+        let _ = app.emit_to("quick-ask", "quick-ask:focus", QuickAskFocusPayload {
+            read_clipboard: opening && settings.quick_ask_read_clipboard,
+        });
     }
 }
 
@@ -806,7 +839,13 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 TrayIconEvent::Enter { .. } if cfg!(target_os = "windows") => window_lifecycle::prepare(tray.app_handle(), tray_menu::LABEL),
                 TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => {
                     tray_menu::dismiss(tray.app_handle());
-                    toggle_quick_ask_window(tray.app_handle(), None);
+                    let open_assistant = {
+                        let state = tray.app_handle().state::<AppState>();
+                        let settings = state.settings.lock();
+                        settings.quick_ask_enabled && settings.quick_ask_tray_click
+                    };
+                    if open_assistant { toggle_quick_ask_window(tray.app_handle(), None); }
+                    else { show_settings_window(tray.app_handle()); }
                 }
                 TrayIconEvent::Click { button: MouseButton::Right, button_state: MouseButtonState::Up, position, .. } if cfg!(target_os = "windows") => {
                     tray_menu::open(tray.app_handle(), position);

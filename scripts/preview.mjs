@@ -11,6 +11,7 @@ let settings = {
   apiKey: "", baseUrl: "https://api.example.com/v1", model: "演示模型",
   providers: [{ id: "preview", name: "演示供应商", baseUrl: "https://api.example.com/v1", apiKey: "", model: "演示模型" }, { id: "preview-secondary", name: "备用演示供应商", baseUrl: "https://api.example.com/v1", apiKey: "", model: "备用演示模型" }],
   activeProviderId: "preview", quickAskShortcut: "Alt+P", selectionEnabled: true,
+  quickAskEnabled: true, quickAskTrayClick: true, quickAskReadClipboard: false, quickAskProviderId: "", quickAskTargetLang: null,
   autoPopupOnSelect: true, translateTargetLang: "zh-CN", blacklist: [], blacklistPresetsRemoved: true,
   whitelist: [], selectionFilterMode: "blacklist", toolbarCompact: true,
   selectionActions: ["explain", "translate", "ask", "copy"], launchAtLogin: true, showReasoning: true,
@@ -24,6 +25,7 @@ let settings = {
   screenshotSaveChoosePath: true, screenshotToolShortcuts: { explain: "Space" }, screenshotColorFormat: "hex", screenshotQrAutoOpen: true
 };
 const cancelled = new Set();
+let openQuickAssistantSettings = false;
 const backslash = String.fromCharCode(92);
 const defaultShotDir = ["C:", "Users", "演示", "Pictures", "划词助手"].join(backslash);
 const savedShotPath = () => (settings.screenshotSaveDir || defaultShotDir) + backslash + "划词助手_20261201_120000.png";
@@ -117,10 +119,17 @@ mockIPC(async (command, payload = {}) => {
     case "get_settings": return structuredClone(settings);
     case "action_window_ready": return structuredClone(actionContext);
     case "get_action_image": return actionContext?.image ?? null;
-    case "lazy_window_ready": if (location.hash === "#/tray-menu") await emit("tray-menu:open"); return;
+    case "lazy_window_ready":
+      if (location.hash === "#/tray-menu") await emit("tray-menu:open");
+      if (location.hash === "#/quick-ask") await emit("quick-ask:focus", { readClipboard: settings.quickAskReadClipboard });
+      if (location.hash === "#/settings" && openQuickAssistantSettings) {
+        openQuickAssistantSettings = false;
+        await emit("settings:quick-assistant");
+      }
+      return;
     case "action_window_presented": return;
     case "tray_menu_action": {
-      const routes = { ask: "/quick-ask", screenshot: "/screenshot", images: "/screenshots", settings: "/settings" };
+      const routes = { ask: settings.quickAskEnabled ? "/quick-ask" : "/settings", screenshot: "/screenshot", images: "/screenshots", settings: "/settings" };
       if (routes[payload.action]) location.hash = routes[payload.action];
       else if (payload.action === "quit") document.getElementById("root").hidden = true;
       return;
@@ -130,13 +139,13 @@ mockIPC(async (command, payload = {}) => {
       const mode = new URLSearchParams(location.search).get("updatePreview") ?? "new";
       if (mode === "error") throw new Error("暂时无法连接 GitHub，请检查网络后重试，或前往发布页面下载。");
       if (mode === "empty") return { currentVersion: ${JSON.stringify(version)}, release: null };
-      const latest = mode === "new" ? "0.5.0" : ${JSON.stringify(version)};
+      const latest = mode === "new" ? "0.5.1" : ${JSON.stringify(version)};
       return { currentVersion: ${JSON.stringify(version)}, release: { version: latest, name: "划词助手 v" + latest, notes: "新增版本检查、更新说明和安装包下载入口。\\n\\n此内容为界面演示，未访问真实发布服务。", publishedAt: "2026-12-02T08:00:00Z", pageUrl: "https://github.com/que2333/Highlight-Assistant/releases", status: mode === "new" ? "updateAvailable" : "upToDate", download: mode === "no-installer" ? null : { name: "Highlight-Assistant_" + latest + "_x64-setup.exe", url: "https://github.com/que2333/Highlight-Assistant/releases", size: 5600000, sha256: "a".repeat(64) } } };
     }
     case "plugin:app|version": return ${JSON.stringify(version)};
     case "save_app_settings": {
       const next = payload.newSettings;
-      const bindings = [["快捷问答", next.quickAskShortcut], ...(next.selectionEnabled && next.selectionTriggerMode === "shortcut" ? [["取词", next.selectionShortcut]] : []), ["截图", next.screenshotShortcut], ["长截图", next.scrollScreenshotShortcut]];
+      const bindings = [...(next.quickAskEnabled ? [["快捷助手", next.quickAskShortcut]] : []), ...(next.selectionEnabled && next.selectionTriggerMode === "shortcut" ? [["取词", next.selectionShortcut]] : []), ["截图", next.screenshotShortcut], ["长截图", next.scrollScreenshotShortcut]];
       const used = new Map();
       for (const [label, key] of bindings) {
         if (!key) continue;
@@ -146,7 +155,7 @@ mockIPC(async (command, payload = {}) => {
       }
       if (new URLSearchParams(location.search).get("shortcutConflict") === "1" && next.screenshotShortcut !== settings.screenshotShortcut && next.screenshotShortcut === "Ctrl+Alt+F8") throw new Error("无法使用「Ctrl+Alt+F8」作为截图快捷键，可能已被其他应用占用或被系统保留。请换一个组合键。");
       if (payload.newSettings.screenshotSaveDir && !/^([a-zA-Z]:|[/]|[\\\\]{2})/.test(payload.newSettings.screenshotSaveDir)) throw new Error("截图保存位置必须是完整的文件夹路径");
-      settings = { ...structuredClone(payload.newSettings), quickAskPinned: settings.quickAskPinned };
+      settings = { ...structuredClone(payload.newSettings), quickAskPinned: settings.quickAskPinned, quickAskTargetLang: settings.quickAskTargetLang };
       await emit("settings:updated", structuredClone(settings)); return structuredClone(settings);
     }
     case "set_quick_ask_pinned": settings.quickAskPinned = payload.pinned; return;
@@ -155,10 +164,20 @@ mockIPC(async (command, payload = {}) => {
     case "cancel_ai": cancelled.add(payload.requestId); return;
     case "run_selection_ai":
       demoResponse(payload.requestId, payload.action === "translate" ? "一个小工具，能为你的日常工作带来很大的改变。\\n\\n*这是固定的界面演示结果，没有调用真实 AI。*" : "这是固定的界面演示结果。\\n\\n- 可检查排版、复制、重新生成和停止功能。\\n- 真实 AI 需要在桌面版配置模型服务。"); return payload.requestId;
-    case "run_quick_ask_ai": demoResponse(payload.requestId, "当前演示模型：" + (settings.providers.find(provider => provider.id === payload.providerId)?.model ?? settings.model) + "。\\n\\n这是浏览器预览中的固定演示回答。真实模型调用、全局快捷键及系统取词请在桌面版验证。"); return payload.requestId;
-    case "open_settings": case "hide_window": location.hash = "/settings"; return;
+    case "run_quick_ask_ai": {
+      const providerId = payload.providerId || (payload.action === "translate" && settings.translateProviderId) || settings.quickAskProviderId || settings.activeProviderId;
+      const action = { ask: "回答", translate: "翻译（" + payload.targetLang + "）", summarize: "总结", explain: "解释" }[payload.action];
+      const model = settings.providers.find(provider => provider.id === providerId)?.model ?? settings.model;
+      demoResponse(payload.requestId, "演示" + action + " · " + model + "\\n\\n这是浏览器预览中的固定演示回答。");
+      return payload.requestId;
+    }
+    case "open_settings":
+      openQuickAssistantSettings = !!payload.quickAssistant;
+      location.hash = "/settings";
+      return;
+    case "hide_window": location.hash = "/settings"; return;
     case "open_external": window.open(payload.url, "_blank", "noopener,noreferrer"); return;
-    case "toggle_quick_ask_cmd": location.hash = "/quick-ask"; return;
+    case "toggle_quick_ask_cmd": if (settings.quickAskEnabled) location.hash = "/quick-ask"; return;
     case "trigger_selection_action":
       if (payload.action === "search") { window.open(settings.searchUrl.replace("{{text}}", encodeURIComponent(payload.text)), "_blank", "noopener,noreferrer"); return; }
       actionContext = { action: payload.action, text: payload.text, targetLang: "zh-CN", reasoningEffort: "low", pinned: settings.autoPin };
@@ -169,6 +188,7 @@ mockIPC(async (command, payload = {}) => {
       else { location.hash = "/action"; }
       return;
     case "plugin:clipboard-manager|write_text": return navigator.clipboard.writeText(payload.text);
+    case "plugin:clipboard-manager|read_text": return navigator.clipboard.readText();
     case "get_screenshot_session": return location.hash === "#/screenshot" ? structuredClone(ensureShot()) : null;
     case "get_screenshot_image": if (!shot || shot.id !== payload.id) throw new Error("截图已结束"); return renderBackdrop(shot.width, shot.height);
     case "screenshot_ready": return;
@@ -187,7 +207,10 @@ mockIPC(async (command, payload = {}) => {
     }
     case "clear_screenshot_library": return;
     case "choose_screenshot_folder": return defaultShotDir;
-    case "set_translate_target": settings.translateTargetLang = payload.language; return;
+    case "set_translate_target":
+      settings[payload.quickAsk ? "quickAskTargetLang" : "translateTargetLang"] = payload.language;
+      await emit("settings:updated", structuredClone(settings));
+      return;
     case "edit_pin": location.hash = "/screenshot"; return;
     case "cancel_screenshot": if (shot && shot.id === payload.id) shot = null; return;
     case "get_pin_info": { const value = await ensurePin(); fit(); return { width: value.width, height: value.height }; }
@@ -212,7 +235,7 @@ const description = document.createElement("span");
 description.textContent = "界面预览 · AI 为固定演示，设置仅本页暂存；系统功能需桌面版";
 notice.append(description);
 const navigation = document.createElement("span"); navigation.style.cssText = "display:flex;gap:14px;white-space:nowrap";
-for (const [route, label] of [["settings", "设置"], ["action", "结果窗口"], ["quick-ask", "快捷问答"], ["toolbar", "工具栏"], ["screenshot", "截图"], ["screenshots", "我的图片"], ["pin", "贴图"]]) {
+for (const [route, label] of [["settings", "设置"], ["action", "结果窗口"], ["quick-ask", "快捷助手"], ["toolbar", "工具栏"], ["screenshot", "截图"], ["screenshots", "我的图片"], ["pin", "贴图"]]) {
   const link = document.createElement("a"); link.href = "#/" + route; link.textContent = label;
   if (route === "screenshot") link.addEventListener("click", (event) => {
     if (location.hash !== "#/screenshot") return;

@@ -40,6 +40,10 @@ Cherry 主窗口的引用目标在这里对应快捷问答；「问 AI」仍是�
 思考入口使用 Cherry「响应设置」浮层与强度滑杆的结构、尺寸和交互，文案为「默认 / 关闭 / 轻度 / 低 / 中 / 高 / 最大」。支持鼠标拖动、滚轮、方向键、Home/End、默认/关闭快捷动作、Escape 和外部点击关闭；设置对话框内同样使用该控件。仅映射现有接口的 `default/none/minimal/low/medium/high/max`，不添加未支持的档位。滑杆与「更智能」共用 Cherry `primary`（默认 brand-500）；最大档按原源码使用主题色至紫色的渐变与紫色粒子。
 模型入口改为可搜索浮层，支持键盘选择；列表来自本应用已配置的供应商与模型，没有增加未实现的 Cherry 模型能力。
 
+## 快捷助手
+
+参照 Cherry Studio 的快捷助手入口、方向键选择和四种操作。总结和解释使用其简体中文提示短句。翻译沿用标记原文范围、保留格式和同语言返回原文的规则，并适配本项目的 OpenAI 兼容请求。[快捷助手动作](https://github.com/CherryHQ/cherry-studio/blob/814fc928208e085e0bbd5b081c5fa0c7bc413bb9/src/renderer/components/quickAssistant/home/components/FeatureMenus.tsx) · [简体中文提示词](https://github.com/CherryHQ/cherry-studio/blob/814fc928208e085e0bbd5b081c5fa0c7bc413bb9/src/renderer/i18n/locales/zh-cn.json#L3953) · [翻译模板](https://github.com/CherryHQ/cherry-studio/blob/814fc928208e085e0bbd5b081c5fa0c7bc413bb9/src/shared/ai/prompts.ts#L47)
+
 ## 配色语义
 
 以 UI token 的 primitive、providers、status-legacy 层和 `product.css`、`shadcn.css` 的角色映射为准：普通滑杆/强调文字用 `primary`，开关按 `switch.tsx` 固定为 brand-600，链接用 blue-600（深色 blue-400）。错误用 error，删除悬停用 destructive，成功状态用 success，启动警告用 warning。2026-11-30 按用户澄清撤销全局红色覆盖；已提供的图片图标和无灰底标题保留。

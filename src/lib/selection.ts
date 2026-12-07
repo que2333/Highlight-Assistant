@@ -35,6 +35,7 @@ export const DEFAULT_ACTION_ORDER = BUILTIN_ACTIONS.map((action) => action.id);
 export function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
   return {
     quickAskShortcut: "Alt+P", selectionTriggerMode: "selected", selectionShortcut: "Ctrl+Shift+Space",
+    quickAskEnabled: true, quickAskTrayClick: true, quickAskReadClipboard: false, quickAskProviderId: "", quickAskTargetLang: null,
     followToolbar: true, rememberWindowSize: true, actionWindowSize: [658.8571428571429, 505.14285714285717], autoClose: true, autoPin: true,
     quickAskPinned: false, blacklist: [], blacklistPresetsRemoved: true,
     toolbarCompact: true, selectionActions: ["explain", "translate", "ask", "copy"], launchAtLogin: true, showReasoning: true,

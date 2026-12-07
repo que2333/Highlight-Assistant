@@ -89,6 +89,16 @@ pub struct AppSettings {
     #[serde(default = "default_provider_id")]
     pub active_provider_id: String,
     pub quick_ask_shortcut: String,
+    #[serde(default = "default_true")]
+    pub quick_ask_enabled: bool,
+    #[serde(default = "default_true")]
+    pub quick_ask_tray_click: bool,
+    #[serde(default)]
+    pub quick_ask_read_clipboard: bool,
+    #[serde(default)]
+    pub quick_ask_provider_id: String,
+    #[serde(default)]
+    pub quick_ask_target_lang: Option<String>,
     pub selection_enabled: bool,
     pub auto_popup_on_select: bool,
     pub translate_target_lang: String,
@@ -235,6 +245,7 @@ impl AppSettings {
         self.selection_action_order.retain(|id| ids.contains(id) && ordered.insert(id.clone()));
         for id in ids { if ordered.insert(id.clone()) { self.selection_action_order.push(id); } }
         if !self.providers.iter().any(|provider| provider.id == self.translate_provider_id) { self.translate_provider_id.clear(); }
+        if !self.providers.iter().any(|provider| provider.id == self.quick_ask_provider_id) { self.quick_ask_provider_id.clear(); }
         if let Some((width, height)) = self.action_window_size {
             if !width.is_finite() || !height.is_finite() { self.action_window_size = None; }
         }
@@ -266,6 +277,11 @@ impl Default for AppSettings {
             providers: vec![default_provider],
             active_provider_id: DEFAULT_PROVIDER_ID.to_string(),
             quick_ask_shortcut: DEFAULT_QUICK_ASK_SHORTCUT.to_string(),
+            quick_ask_enabled: true,
+            quick_ask_tray_click: true,
+            quick_ask_read_clipboard: false,
+            quick_ask_provider_id: String::new(),
+            quick_ask_target_lang: None,
             selection_enabled: true,
             auto_popup_on_select: true,
             translate_target_lang: "zh-CN".to_string(),

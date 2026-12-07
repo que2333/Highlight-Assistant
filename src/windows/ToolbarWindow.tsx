@@ -32,7 +32,8 @@ export function ToolbarWindow() {
     return () => observer.disconnect();
   }, [settings]);
   if (!settings) return null;
-  const actions = getActions(settings).filter((action) => settings.selectionActions.includes(action.id));
+  const actions = getActions(settings).filter(({ id }) =>
+    settings.selectionActions.includes(id) && (settings.quickAskEnabled || (id !== "ask" && id !== "quote")));
   const handleAction = async (action: string) => {
     if (!selectedText) return;
     try {

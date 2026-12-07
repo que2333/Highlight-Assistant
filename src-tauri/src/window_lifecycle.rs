@@ -99,6 +99,7 @@ pub struct WindowLifecycle {
     registry: Mutex<Registry>,
     overlay_creation: tokio::sync::Mutex<()>,
     pub quick_ask_seed: Mutex<Option<String>>,
+    pub open_quick_ask_settings: Mutex<bool>,
 }
 
 pub async fn overlay(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
@@ -258,6 +259,9 @@ fn present(app: &AppHandle, label: &str) {
         "settings" => {
             let _ = window.unminimize();
             selection::activate_and_focus_window(&window, false);
+            if std::mem::take(&mut *app.state::<WindowLifecycle>().open_quick_ask_settings.lock()) {
+                let _ = app.emit_to("settings", "settings:quick-assistant", ());
+            }
         }
         _ => {},
     }

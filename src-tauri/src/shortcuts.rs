@@ -7,7 +7,7 @@ pub enum Kind { QuickAsk, Selection, Screenshot, Scroll }
 impl Kind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::QuickAsk => "快捷问答", Self::Selection => "取词",
+            Self::QuickAsk => "快捷助手", Self::Selection => "取词",
             Self::Screenshot => "截图", Self::Scroll => "长截图",
         }
     }
@@ -17,7 +17,10 @@ impl Kind {
 pub struct Binding { pub kind: Kind, pub key: String }
 
 pub fn bindings(settings: &AppSettings, windows: bool) -> Vec<Binding> {
-    let mut values = vec![(Kind::QuickAsk, &settings.quick_ask_shortcut)];
+    let mut values = Vec::new();
+    if settings.quick_ask_enabled {
+        values.push((Kind::QuickAsk, &settings.quick_ask_shortcut));
+    }
     if settings.selection_enabled && settings.selection_trigger_mode == "shortcut" {
         values.push((Kind::Selection, &settings.selection_shortcut));
     }
@@ -81,6 +84,16 @@ mod tests {
         assert!(removed.is_empty());
         assert_eq!(added[0].kind, Kind::Selection);
         assert_eq!(changes(&bindings(&new, true), &bindings(&old, true)).0[0].kind, Kind::Selection);
+    }
+
+    #[test]
+    fn turning_off_quick_assistant_releases_its_shortcut() {
+        let old = AppSettings::default();
+        let mut new = old.clone();
+        new.quick_ask_enabled = false;
+        let (removed, added) = changes(&bindings(&old, true), &bindings(&new, true));
+        assert_eq!(removed, vec![Binding { kind: Kind::QuickAsk, key: old.quick_ask_shortcut }]);
+        assert!(added.is_empty());
     }
 
     #[test]
