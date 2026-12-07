@@ -1,5 +1,5 @@
-import { MessageCircleQuestion } from "lucide-react";
+import { MessageSquareMore } from "lucide-react";
 
 export function AskAiIcon({ size = 18, className }: { size?: number; className?: string }) {
-  return <MessageCircleQuestion size={size} className={className} aria-hidden="true" />;
+  return <MessageSquareMore size={size} className={className} aria-hidden="true" />;
 }

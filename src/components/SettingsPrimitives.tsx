@@ -24,7 +24,7 @@ export function SettingRow({ title, description, children }: {
   title: string; description?: string; children: ReactNode;
 }) {
   return <div className="setting-row">
-    <div className="setting-label"><span>{title}</span>{description && <Help text={description} />}</div>
+    <div className="setting-copy"><div className="setting-label"><span>{title}</span></div>{description && <p className="setting-description">{description}</p>}</div>
     <div className="setting-control">{children}</div>
   </div>;
 }

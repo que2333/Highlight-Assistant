@@ -3,6 +3,7 @@ import { Eye, EyeOff, Loader2, Plus, Trash2 } from "lucide-react";
 import { api, type AppSettings, type CustomAction, type ProviderConfig } from "../lib/tauri";
 import { ACTION_ICONS } from "../lib/selection";
 import { Modal } from "./SettingsPrimitives";
+import { Select } from "./Select";
 
 export function ProviderDialog({ settings, onSave, onClose }: {
   settings: AppSettings; onSave: (patch: Partial<AppSettings>) => Promise<boolean>; onClose: () => void;
@@ -78,7 +79,7 @@ export function ActionDialog({ action, settings, onSave, onClose }: {
     <div className="cs-fields">
       <label className="cs-field">名称<input autoFocus className="cs-input" maxLength={16} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /><span className="cs-field-hint">最多 16 个字符</span></label>
       <div className="cs-field"><span>图标</span><div className="cs-tags">{Object.entries(ACTION_ICONS).map(([name, Icon]) => <button key={name} title={name} aria-label={name} aria-pressed={draft.icon === name} style={draft.icon === name ? { borderColor: "var(--accent)", color: "var(--switch-color)" } : {}} onClick={() => setDraft({ ...draft, icon: name })}><Icon size={18} /></button>)}</div></div>
-      <label className="cs-field">模型<select className="cs-select" value={draft.providerId} onChange={(event) => setDraft({ ...draft, providerId: event.target.value })}><option value="">默认模型</option>{settings.providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name} / {provider.model}</option>)}</select></label>
+      <div className="cs-field"><span>模型</span><Select label="自定义功能模型" value={draft.providerId} onValueChange={value => setDraft({ ...draft, providerId: value })} options={[{ value: "", label: "默认模型" }, ...settings.providers.map(provider => ({ value: provider.id, label: `${provider.name} / ${provider.model}` }))]} /></div>
       <label className="cs-field">提示词<textarea className="cs-textarea" rows={7} value={draft.prompt} placeholder="请解释以下内容：{{text}}" onChange={(event) => setDraft({ ...draft, prompt: event.target.value })} /><span className="cs-field-hint">使用 {"{{text}}"} 插入选中文本；未填写变量时，选中文本将追加到提示词后。</span></label>
       {error && <p className="cs-error" role="alert">{error}</p>}
     </div>

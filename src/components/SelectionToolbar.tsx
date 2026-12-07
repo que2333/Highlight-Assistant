@@ -17,7 +17,7 @@ export function SelectionToolbar({ actions, compact, onAction, onPrepare, dragga
         aria-label={action.name} onClick={() => onAction(action.id)}
         onPointerEnter={() => onPrepare?.(action.id)} onFocus={() => onPrepare?.(action.id)}
         onPointerDown={() => setActive(action.id)} onPointerUp={() => setActive(null)}
-        onPointerLeave={() => setActive(null)} data-active={active === action.id}>
+        onPointerLeave={() => setActive(null)} data-active={active === action.id} data-copied={action.id === "copy" && copied}>
         <Icon size={16} />{!compact && <span>{action.name}</span>}
       </button>;
     })}

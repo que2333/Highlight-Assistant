@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PhysicalPosition, PhysicalSize, currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
-import { X } from "lucide-react";
+import { Loader2, Monitor, Smartphone, X } from "lucide-react";
 import { api, type WrapModel } from "../lib/tauri";
 import { AppIcon } from "../components/AppIcon";
 import { StatusToast } from "../components/StatusToast";
@@ -11,6 +11,7 @@ export function ChooseWrapWindow() {
   const startedRef = useRef(false);
   const [models, setModels] = useState<WrapModel[]>([]);
   const [busy, setBusy] = useState(false);
+  const [kind, setKind] = useState("all");
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
 
   const close = useCallback(() => void getCurrentWindow().close(), []);
@@ -71,12 +72,15 @@ export function ChooseWrapWindow() {
       <div className="window-buttons"><button type="button" className="cs-icon-button danger" aria-label="关闭" title="关闭" onClick={close}><X size={13} /></button></div>
     </header>
     <div className="wrap-content">
+      <div className="wrap-intro"><h1>选择设备外壳</h1><p>电脑外壳截取全屏，手机外壳可拖动对准内容。</p></div>
+      <div className="wrap-filters" role="group" aria-label="设备类型">{[{ id: "all", label: "全部设备" }, { id: "pc", label: "电脑" }, { id: "mobile", label: "手机" }].map(item => <button key={item.id} aria-pressed={kind === item.id} onClick={() => setKind(item.id)}>{item.label}</button>)}</div>
       <div className="wrap-grid">
-        {models.map((model) => <button key={model.id} type="button" className="wrap-card" disabled={busy} onClick={() => void choose(model)}>
+        {models.filter(model => kind === "all" || model.kind === kind).map((model) => <button key={model.id} type="button" className="wrap-card" disabled={busy} onClick={() => void choose(model)}>
           <span className="wrap-card-image"><img src={`/wrappers/${model.id}.png`} alt="" draggable={false} /></span>
-          <span className="wrap-card-name">{model.name}</span>
+          <span className="wrap-card-name">{model.kind === "pc" ? <Monitor size={14} /> : <Smartphone size={14} />}{model.name}</span>
         </button>)}
       </div>
+      {!models.length && <div className="wrap-loading" role="status"><Loader2 size={20} className="animate-spin" />正在加载设备外壳…</div>}
     </div>
     <StatusToast status={toast} onClose={() => setToast(null)} />
   </div>;

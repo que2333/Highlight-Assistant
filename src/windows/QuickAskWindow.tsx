@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowRight, ArrowUp, Check, Copy, CornerDownLeft, Eraser, FileText, Languages, Lightbulb, Loader2, MessageSquare, MessageSquarePlus, Settings, Square, X } from "lucide-react";
+import { ArrowRight, ArrowUp, Check, Copy, CornerDownLeft, Eraser, FileText, Languages, Lightbulb, Loader2, MessageSquarePlus, Settings, Square, X } from "lucide-react";
 import { api, createRequestId, type AiChunkPayload, type AiDonePayload, type AiErrorPayload, type AppSettings, type ChatMessage, type QuickAssistantAction, type ReasoningEffort } from "../lib/tauri";
 import { normalizeSettings } from "../lib/selection";
 import { MarkdownView } from "../components/MarkdownView";
 import { WindowHeader } from "../components/WindowHeader";
 import { AppIcon } from "../components/AppIcon";
 import { AskAiIcon } from "../components/AskAiIcon";
+import { Select } from "../components/Select";
 import { ReasoningControl } from "../components/ReasoningControl";
 import { ModelPicker } from "../components/ModelPicker";
 import { IMAGE_LANGUAGES } from "../lib/screenshotTools";
@@ -14,10 +15,10 @@ import { IMAGE_LANGUAGES } from "../lib/screenshotTools";
 interface Message { id: string; role: "user" | "assistant"; content: string; reasoning?: string }
 
 const ACTIONS = [
-  { id: "ask", label: "回答此问题", icon: MessageSquare },
-  { id: "translate", label: "文本翻译", icon: Languages },
-  { id: "summarize", label: "内容总结", icon: FileText },
-  { id: "explain", label: "解释说明", icon: Lightbulb },
+  { id: "ask", label: "回答此问题", description: "围绕你的问题展开回答", icon: AskAiIcon },
+  { id: "translate", label: "文本翻译", description: "保留原意，转换为目标语言", icon: Languages },
+  { id: "summarize", label: "内容总结", description: "提炼重点，快速读懂长文", icon: FileText },
+  { id: "explain", label: "解释说明", description: "把概念和内容讲得更清楚", icon: Lightbulb },
 ] as const;
 
 export function QuickAskWindow() {
@@ -214,22 +215,21 @@ export function QuickAskWindow() {
         <button type="button" className="cs-icon-button" aria-label="移除剪贴板内容" onClick={clearClipboard}><X size={15} /></button>
       </div>}
       <div className="quick-assistant-actions" aria-label="快捷操作">
-        {ACTIONS.map(({ id, label, icon: Icon }, index) => <button key={id} type="button"
+        {ACTIONS.map(({ id, label, description, icon: Icon }, index) => <button key={id} type="button"
           data-active={activeAction === index} onPointerMove={() => setActiveAction(index)} onFocus={() => setActiveAction(index)}
           aria-disabled={!canSend} onClick={() => void send(id)}>
-          <Icon size={17} /><span>{label}</span>
+          <span className="quick-action-icon"><Icon size={18} aria-hidden="true" /></span><span className="quick-action-copy"><strong>{label}</strong><small>{description}</small></span>
           {activeAction === index && <CornerDownLeft className="quick-assistant-enter" size={16} aria-hidden="true" />}
         </button>)}
       </div>
+      <div className="quick-assistant-keyboard"><span><kbd>↑</kbd><kbd>↓</kbd> 选择操作</span><span><kbd>Enter</kbd> 执行</span><span><kbd>Shift + Enter</kbd> 换行</span></div>
       {error && <div role="alert" className="cs-error break-words text-[13px]">{error}</div>}
     </div>}
     {!home && <>
     {conversationAction === "translate" && <div className="quick-assistant-translation translation-controls">
       <span className="detected-language">自动检测</span><ArrowRight size={15} aria-hidden="true" />
-      <select className="cs-select" aria-label="翻译目标语言" value={targetLang}
-        onChange={(event) => { const lang = event.target.value; void api.setTranslateTarget(lang, true).catch((reason) => setError(String(reason))); void send("translate", lang); }}>
-        {IMAGE_LANGUAGES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select>
+      <Select label="翻译目标语言" value={targetLang} options={IMAGE_LANGUAGES.map(([value, label]) => ({ value, label }))}
+        onValueChange={lang => { void api.setTranslateTarget(lang, true).catch((reason) => setError(String(reason))); void send("translate", lang); }} />
     </div>}
     <div ref={scrollRef} className="window-content quick-ask-content" onScroll={() => { const element = scrollRef.current; if (element) autoScroll.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32; }}>
       {messages.map((message, index) => <div className="chat-message" data-role={message.role} key={message.id}>

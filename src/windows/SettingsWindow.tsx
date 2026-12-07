@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
-import { ArrowDown, ArrowUp, ChevronRight, GripVertical, Pencil, Plus, RotateCcw, Settings2, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Cloud, GripVertical, Pencil, Plus, RotateCcw, Scan, Settings2, TextSelect, Trash2, X } from "lucide-react";
 import { api, type AppSettings, type CustomAction } from "../lib/tauri";
 import { DEFAULT_ACTION_ORDER, getActions, normalizeSettings } from "../lib/selection";
 import { Help, Modal, RadioOptions, SettingGroup, SettingRow, Switch } from "../components/SettingsPrimitives";
@@ -12,8 +12,21 @@ import { ScreenshotSettings } from "../components/ScreenshotSettings";
 import { StatusToast } from "../components/StatusToast";
 import { SettingsQueue } from "../lib/settingsQueue";
 import { UpdateDialog } from "../components/UpdateDialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { SurfaceTransition } from "../components/SurfaceTransition";
+import { AppIcon } from "../components/AppIcon";
+import { AskAiIcon } from "../components/AskAiIcon";
+import { Select } from "../components/Select";
 
-type Dialog = "providers" | "filter" | "action" | "search" | "reset" | "quick-shortcut" | "selection-shortcut" | "screenshot-shortcut" | "scroll-shortcut" | "models" | "updates" | null;
+const SETTINGS_SECTIONS = [
+  { id: "selection", title: "划词助手", description: "取词方式、工具栏与功能窗口", icon: TextSelect },
+  { id: "screenshot", title: "截图", description: "截图工具、快捷键与保存方式", icon: Scan },
+  { id: "quick", title: "快捷助手", description: "启动方式与剪贴板偏好", icon: AskAiIcon },
+  { id: "models", title: "模型服务", description: "供应商、功能模型与响应偏好", icon: Cloud },
+  { id: "general", title: "通用设置", description: "启动偏好与版本更新", icon: Settings2 },
+] as const;
+
+type Dialog = "providers" | "filter" | "action" | "search" | "reset" | "quick-shortcut" | "selection-shortcut" | "screenshot-shortcut" | "scroll-shortcut" | "updates" | null;
 const SHORTCUT_DIALOGS = {
   "quick-shortcut": { title: "快捷助手快捷键", key: "quickAskShortcut" },
   "selection-shortcut": { title: "取词快捷键", key: "selectionShortcut" },
@@ -43,10 +56,13 @@ export function SettingsWindow() {
   const [searchUrl, setSearchUrl] = useState("");
   const [trusted, setTrusted] = useState(true);
   const [quickAssistantVisit, setQuickAssistantVisit] = useState(0);
+  const [section, setSection] = useState("selection");
+  const contentRef = useRef<HTMLDivElement>(null);
   const settingsReady = settings !== null;
   useEffect(() => {
-    if (settingsReady && quickAssistantVisit > 0) document.getElementById("quick-assistant-settings")?.scrollIntoView();
+    if (settingsReady && quickAssistantVisit > 0) setSection("quick");
   }, [settingsReady, quickAssistantVisit]);
+  useEffect(() => { contentRef.current?.scrollTo(0, 0); }, [section]);
   const apply = (value: AppSettings) => queue.current!.replace(normalizeSettings(value));
 
   const commit = useCallback(async (patch: Partial<AppSettings>, onError?: (message: string) => void): Promise<boolean> => {
@@ -138,7 +154,16 @@ export function SettingsWindow() {
   </div>;
   const effortSelect = (field: "translateReasoningEffort" | "explainReasoningEffort" | "quickAskReasoningEffort", label: string) => <SettingRow title={label}><ReasoningControl label={label} value={settings[field]} onChange={(value) => void commit({ [field]: value })} /></SettingRow>;
 
-  return <main className="settings-page"><div className="settings-column">
+  const currentSection = SETTINGS_SECTIONS.find(item => item.id === section) ?? SETTINGS_SECTIONS[0];
+  return <main className="settings-page settings-workspace"><Tabs className="settings-shell" value={section} onValueChange={setSection} orientation="vertical">
+    <aside className="settings-sidebar">
+      <div className="settings-brand"><AppIcon size={32} /><div><strong>划词助手</strong><span>偏好设置</span></div></div>
+      <TabsList className="settings-nav" aria-label="设置分类">{SETTINGS_SECTIONS.filter(item => item.id !== "screenshot" || platform === "windows").map(({ id, title, icon: Icon }) => <TabsTrigger className="settings-nav-item" key={id} value={id} aria-label={title} title={title}><Icon size={18} aria-hidden="true" /><span>{title}</span></TabsTrigger>)}</TabsList>
+      <div className="settings-sidebar-footer"><Check size={14} aria-hidden="true" /><span>设置自动保存</span><span className="settings-version">v{version}</span></div>
+    </aside>
+    <div className="settings-main" ref={contentRef}><div className="settings-column">
+    <header className="settings-page-heading"><h1>{currentSection.title}</h1><p>{currentSection.description}</p></header>
+    <TabsContent value="selection"><SurfaceTransition>
     <section className="setting-group"><header className="setting-group-title"><div className="setting-header"><h1>划词助手</h1><a className="cs-link" href="https://github.com/que2333/Highlight-Assistant/issues" target="_blank" rel="noreferrer" onClick={(event) => { event.preventDefault(); void api.openExternal(event.currentTarget.href).catch((error) => setStatus({ text: String(error), error: true })); }}>FAQ &amp; 反馈</a></div><div className="settings-enable"><span>启用</span><Switch label="启用划词助手" checked={settings.selectionEnabled} onChange={(value) => void commit({ selectionEnabled: value, autoPopupOnSelect: true })} /></div></header>{!settings.selectionEnabled && <div className="toolbar-preview"><SelectionToolbar actions={enabled} compact={settings.toolbarCompact} onAction={() => setStatus({ text: "划词助手已关闭，启用后可使用工具栏。" })} /></div>}</section>
     {platform === "macos" && !trusted && <section className="setting-group cs-fields"><p>请授予辅助功能权限，以便获取选中文本。</p><div className="cs-input-row"><button className="cs-button" onClick={() => void api.openAccessibilitySettings()}>打开系统设置</button><button className="cs-button" onClick={() => void api.resetAccessibilityPermission().catch((error) => setStatus({ text: String(error), error: true }))}>重置旧记录</button></div></section>}
     {settings.selectionEnabled && <><SettingGroup title="工具栏">
@@ -154,8 +179,6 @@ export function SettingsWindow() {
       <SettingRow title="透明度"><OpacityControl value={settings.windowOpacity} onCommit={(value) => void commit({ windowOpacity: value })} /></SettingRow>
     </SettingGroup>
     <SettingGroup title="功能" action={<div className="cs-input-row"><button className="cs-icon-button" aria-label="重置功能" title="重置功能" onClick={() => setDialog("reset")}><RotateCcw size={16} /></button><button className="cs-icon-button" aria-label="添加功能" title={settings.customActions.length >= 10 ? "最多添加 10 个自定义功能" : "添加功能"} disabled={settings.customActions.length >= 10} onClick={() => { setEditingAction(null); setDialog("action"); }}><Plus size={18} /></button></div>}>
-      <SettingRow title="默认模型"><span className="model-name" title={provider?.model}>{provider?.model || "未设置"}</span><button className="cs-icon-button" aria-label="配置默认模型" onClick={() => setDialog("providers")}><ChevronRight size={16} /></button></SettingRow>
-      <SettingRow title="翻译模型" description="可单独指定翻译模型；未指定时使用默认模型。"><select className="cs-select" aria-label="翻译模型" value={settings.translateProviderId} onChange={(event) => void commit({ translateProviderId: event.target.value })}><option value="">默认模型</option>{settings.providers.map((item) => <option key={item.id} value={item.id}>{item.name} / {item.model}</option>)}</select><button className="cs-icon-button" aria-label="模型与推理设置" onClick={() => setDialog("models")}><Settings2 size={14} /></button></SettingRow>
       <div className="toolbar-preview"><SelectionToolbar actions={enabled} compact={settings.toolbarCompact} onAction={(id) => { const item = actions.find((action) => action.id === id); setStatus({ text: `预览：${item?.name}。在其他应用选中文字后即可使用。` }); }} /></div>
       <div className="action-list" aria-label="已启用功能">{enabled.map((action, index) => actionRow(action, true, index, enabled))}</div>
       <div className="action-divider" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const id = event.dataTransfer.getData("text/plain"); if (actions.some((item) => item.id === id)) moveAction(id, "", false); setDraggedId(null); setDropId(null); }}>拖动功能到上方启用，下方禁用<Help text="拖动调整顺序；最多启用 8 个功能。也可使用每行的上下移动和启用按钮。" /></div>
@@ -164,7 +187,9 @@ export function SettingsWindow() {
     </SettingGroup>
     <SettingGroup title="高级"><SettingRow title="过滤模式" description="使用应用黑名单或白名单控制划词助手的生效范围。"><RadioOptions label="过滤模式" value={settings.selectionFilterMode} options={[{ value: "off", label: "关闭" }, { value: "whitelist", label: "白名单" }, { value: "blacklist", label: "黑名单" }]} onChange={(value) => void commit({ selectionFilterMode: value })} />{settings.selectionFilterMode !== "off" && <button className="cs-icon-button" aria-label="编辑过滤列表" onClick={() => setDialog("filter")}><Pencil size={14} /></button>}</SettingRow></SettingGroup>
     </>}
-    {platform === "windows" && <ScreenshotSettings settings={settings} onCommit={commit} onError={text => setStatus({ text, error: true })} onShortcut={setDialog} />}
+    </SurfaceTransition></TabsContent>
+    <TabsContent value="screenshot"><SurfaceTransition>{platform === "windows" && <ScreenshotSettings settings={settings} onCommit={commit} onError={text => setStatus({ text, error: true })} onShortcut={setDialog} feedback={status} />}</SurfaceTransition></TabsContent>
+    <TabsContent value="quick"><SurfaceTransition>
     <SettingGroup title="快捷助手" id="quick-assistant-settings">
       <SettingRow title="启用快捷助手" description="通过快捷键、托盘菜单或划词工具栏打开快捷助手。">
         <Switch label="启用快捷助手" checked={settings.quickAskEnabled} onChange={(value) => void commit({ quickAskEnabled: value })} />
@@ -179,24 +204,30 @@ export function SettingsWindow() {
         <SettingRow title="快捷键"><button className="cs-button cs-mono" onClick={() => setDialog("quick-shortcut")}>{settings.quickAskShortcut}</button></SettingRow>
       </>}
     </SettingGroup>
-    {settings.quickAskEnabled && <SettingGroup title="快捷助手响应设置">
-      <SettingRow title="响应模型" description="翻译可优先使用单独配置的翻译模型。">
-        <select className="cs-select" aria-label="快捷助手响应模型" value={settings.quickAskProviderId}
-          onChange={(event) => void commit({ quickAskProviderId: event.target.value })}>
-          <option value="">默认模型{provider ? ` · ${provider.model}` : ""}</option>
-          {settings.providers.map((item) => <option key={item.id} value={item.id}>{item.name} / {item.model}</option>)}
-        </select>
-        <button className="cs-button" onClick={() => setDialog("providers")}>模型设置<ChevronRight size={14} /></button>
-      </SettingRow>
-      {effortSelect("quickAskReasoningEffort", "思考强度")}
-    </SettingGroup>}
-    <SettingGroup title="应用设置">
+    </SurfaceTransition></TabsContent>
+    <TabsContent value="models"><SurfaceTransition>
+      <SettingGroup title="供应商" action={<button className="cs-button" onClick={() => setDialog("providers")}><Settings2 size={14} />{settings.providers.length ? "管理供应商" : "添加供应商"}</button>}>
+        <SettingRow title="默认模型" description="在管理供应商中选择默认模型，未单独指定模型的功能会使用它。"><span className="model-name">{provider?.model || "未设置"}</span></SettingRow>
+        <div className="settings-provider-list">{settings.providers.map(item => <article className="settings-provider-card" key={item.id}><Cloud size={20} aria-hidden="true" /><div><strong>{item.name}</strong><span>{item.model || "未选择模型"}</span></div>{item.id === provider?.id && <span className="settings-badge">默认</span>}</article>)}{!settings.providers.length && <div className="settings-model-empty"><Cloud size={28} /><p>添加模型服务后，即可使用解释、翻译和快捷助手。</p></div>}</div>
+      </SettingGroup>
+      <SettingGroup title="功能模型">
+        <SettingRow title="翻译模型" description="划词、截图和快捷助手的翻译功能优先使用此模型。"><Select label="翻译模型" value={settings.translateProviderId} onValueChange={value => void commit({ translateProviderId: value })} options={[{ value: "", label: "默认模型" }, ...settings.providers.map(item => ({ value: item.id, label: `${item.name} / ${item.model}` }))]} /></SettingRow>
+        <SettingRow title="快捷助手模型" description="快捷助手的问答与其他操作使用此模型；翻译优先使用翻译模型。"><Select label="快捷助手响应模型" value={settings.quickAskProviderId} onValueChange={value => void commit({ quickAskProviderId: value })} options={[{ value: "", label: "默认模型" }, ...settings.providers.map(item => ({ value: item.id, label: `${item.name} / ${item.model}` }))]} /></SettingRow>
+      </SettingGroup>
+      <SettingGroup title="响应偏好">
+        <SettingRow title="翻译目标语言"><Select label="默认目标语言" value={settings.translateTargetLang} onValueChange={value => void commit({ translateTargetLang: value })} options={[{ value: "zh-CN", label: "中文（简体）" }, { value: "en", label: "英语" }, { value: "ja", label: "日语" }, { value: "ko", label: "韩语" }, { value: "fr", label: "法语" }]} /></SettingRow>
+        {effortSelect("translateReasoningEffort", "翻译思考强度")}
+        {effortSelect("explainReasoningEffort", "其他功能思考强度")}
+        {effortSelect("quickAskReasoningEffort", "快捷助手思考强度")}
+        <SettingRow title="显示思考过程"><Switch label="显示思考过程" checked={settings.showReasoning} onChange={(value) => void commit({ showReasoning: value })} /></SettingRow>
+      </SettingGroup>
+    </SurfaceTransition></TabsContent>
+    <TabsContent value="general"><SurfaceTransition><SettingGroup title="应用设置">
       <SettingRow title="开机启动"><Switch label="开机启动" checked={settings.launchAtLogin} onChange={(value) => void commit({ launchAtLogin: value })} /></SettingRow>
-      <SettingRow title="模型服务"><button className="cs-button" onClick={() => setDialog("providers")}>管理供应商<ChevronRight size={14} /></button></SettingRow>
       <SettingRow title="版本"><span className="cs-field-hint">v{version}</span><button className="cs-button" onClick={checkUpdate}>检查更新</button></SettingRow>
     </SettingGroup>
-    <footer className="settings-footnote"><span>划词助手</span><span>设置自动保存</span></footer>
-  </div>
+    </SurfaceTransition></TabsContent>
+  </div></div></Tabs>
   <StatusToast status={status} onClose={() => setStatus(null)} />
   {dialog === "updates" && <UpdateDialog currentVersion={version} onClose={() => setDialog(null)} />}
   {dialog === "providers" && <ProviderDialog settings={settings} onSave={commit} onClose={() => setDialog(null)} />}
@@ -205,6 +236,5 @@ export function SettingsWindow() {
   {dialog && dialog in SHORTCUT_DIALOGS && (() => { const item = SHORTCUT_DIALOGS[dialog as keyof typeof SHORTCUT_DIALOGS]; return <ShortcutDialog title={item.title} value={settings[item.key]} onSave={(value, onError) => commit({ [item.key]: value }, onError)} onClose={() => setDialog(null)} />; })()}
   {dialog === "search" && <Modal title="搜索设置" onClose={() => setDialog(null)} footer={<><button className="cs-button" onClick={() => setDialog(null)}>取消</button><button className="cs-button cs-button-primary" disabled={!/^https?:\/\//.test(searchUrl) || !searchUrl.includes("{{text}}") } onClick={() => void commit({ searchUrl }).then((saved) => { if (saved) setDialog(null); })}>确定</button></>}><label className="cs-field">搜索地址<input className="cs-input" value={searchUrl} onChange={(event) => setSearchUrl(event.target.value)} /><span className="cs-field-hint">使用 HTTP(S) 地址，并以 {"{{text}}"} 代表搜索关键词。</span></label></Modal>}
   {dialog === "reset" && <Modal title="重置功能" onClose={() => setDialog(null)} footer={<><button className="cs-button" onClick={() => setDialog(null)}>取消</button><button className="cs-button cs-button-primary" onClick={() => void commit({ selectionActions: ["explain", "translate", "search", "copy"], selectionActionOrder: DEFAULT_ACTION_ORDER, customActions: [] }).then((saved) => { if (saved) setDialog(null); })}>重置</button></>}><p>恢复默认功能与顺序，并删除所有自定义功能？模型服务和其他设置会保留。</p></Modal>}
-  {dialog === "models" && <Modal title="模型设置" onClose={() => setDialog(null)}><div className="cs-fields"><SettingRow title="目标语言"><select className="cs-select" aria-label="默认目标语言" value={settings.translateTargetLang} onChange={(event) => void commit({ translateTargetLang: event.target.value })}><option value="zh-CN">中文（简体）</option><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option><option value="fr">法语</option></select></SettingRow>{effortSelect("translateReasoningEffort", "翻译思考强度")}{effortSelect("explainReasoningEffort", "其他功能思考强度")}<SettingRow title="显示思考过程"><Switch label="显示思考过程" checked={settings.showReasoning} onChange={(value) => void commit({ showReasoning: value })} /></SettingRow></div></Modal>}
   </main>;
 }

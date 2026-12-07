@@ -30,12 +30,12 @@ export function WindowHeader({ label, title, pinned, opacity, session, onPinned,
     <header className={`window-header ${className}`} data-tauri-drag-region>
       <div className="window-title" data-tauri-drag-region>{title}</div>
       <div className="window-buttons">{children}
-        <button className={`cs-icon-button ${pinned ? "is-pinned" : ""}`} disabled={pinSaving} aria-pressed={pinned} aria-label={pinned ? "取消置顶" : "置顶"} title={pinned ? "取消置顶" : "置顶"} onClick={() => void togglePin()}><Pin size={13} /></button>
-        <div ref={opacityRef}><button className="cs-icon-button" aria-label="窗口透明度" aria-expanded={showOpacity} title="透明度" onClick={() => setShowOpacity(!showOpacity)}><Droplet size={13} /></button>
+        <button className={`cs-icon-button ${pinned ? "is-pinned" : ""}`} disabled={pinSaving} aria-pressed={pinned} aria-label={pinned ? "取消置顶" : "置顶"} title={pinned ? "取消置顶" : "置顶"} onClick={() => void togglePin()}><Pin size={15} aria-hidden="true" /></button>
+        <div ref={opacityRef}><button className="cs-icon-button" aria-label="窗口透明度" aria-expanded={showOpacity} title="透明度" onClick={() => setShowOpacity(!showOpacity)}><Droplet size={15} aria-hidden="true" /></button>
           {showOpacity && <div className="window-opacity" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setShowOpacity(false); } }}><output>{opacity}%</output><input type="range" className="cs-range" aria-label="当前窗口透明度" min={20} max={100} value={opacity} onChange={(event) => onOpacity(Number(event.target.value))} onPointerUp={() => setShowOpacity(false)} onKeyUp={(event) => { if (event.key.startsWith("Arrow")) setShowOpacity(false); }} /></div>}
         </div>
-        {platform !== "macos" && <button className="cs-icon-button" aria-label="最小化" title="最小化" onClick={() => void api.minimizeWindow(label).catch((error) => onError(String(error)))}><Minus size={13} /></button>}
-        <button className="cs-icon-button danger" aria-label="关闭窗口" title="关闭 (Esc)" onClick={onClose}><X size={13} /></button>
+        {platform !== "macos" && <button className="cs-icon-button" aria-label="最小化" title="最小化" onClick={() => void api.minimizeWindow(label).catch((error) => onError(String(error)))}><Minus size={15} aria-hidden="true" /></button>}
+        <button className="cs-icon-button danger" aria-label="关闭窗口" title="关闭 (Esc)" onClick={onClose}><X size={16} aria-hidden="true" /></button>
       </div>
     </header>
   </>;

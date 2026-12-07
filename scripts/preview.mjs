@@ -4,6 +4,9 @@ import { readFile } from "node:fs/promises";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+const wrapSource = await readFile(new URL("../src-tauri/src/wrap.rs", import.meta.url), "utf8");
+const wrapModels = [...wrapSource.matchAll(/Model \{ id: "([^"]+)", name: ("(?:\\.|[^"\\])*"), kind: Kind::(Pc|Mobile)/g)]
+  .map(([, id, name, kind]) => ({ id, name: JSON.parse(name), kind: kind.toLowerCase() }));
 const previewModule = `
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
@@ -195,7 +198,14 @@ mockIPC(async (command, payload = {}) => {
     case "detect_screenshot_qr": return [];
     case "get_qr_result": return [{ content: "这是预览用的二维码文本", x: 0, y: 0, width: 100, height: 100 }];
     case "open_qr_result": location.hash = "/qrcode"; return;
-    case "start_screenshot": shot = null; location.hash = "/screenshot"; if (payload.kind !== "screenshot") throw new Error("长截图和设备壳需在桌面版验证"); return;
+    case "start_screenshot":
+      if (payload.kind === "wrap") { location.hash = "/chooseWrap"; return; }
+      if (payload.kind !== "screenshot") throw new Error("长截图需在桌面版验证");
+      shot = null; location.hash = "/screenshot"; return;
+    case "list_wrap_models": return ${JSON.stringify(wrapModels)};
+    case "wrap_chooser_ready": return;
+    case "open_mobile_wrap": throw new Error("拖动设备外壳截图需在桌面版操作。");
+    case "wrap_fullscreen": throw new Error("带壳全屏截图需在桌面版操作。");
     case "open_screenshot_library": location.hash = "/screenshots"; return;
     case "list_screenshot_library": return new URLSearchParams(location.search).has("libraryPreview") ? [0, 1, 2].map(index => ({ path: "preview-image-" + index, created: Math.floor(Date.now() / 1000) - index * 86400, width: 880, height: 800 })) : [];
     case "get_screenshot_thumbnail": return "/docs/qa/baseline/settings.jpg";
@@ -234,8 +244,8 @@ notice.style.cssText = "position:relative;z-index:1000;min-height:44px;box-sizin
 const description = document.createElement("span");
 description.textContent = "界面预览 · AI 为固定演示，设置仅本页暂存；系统功能需桌面版";
 notice.append(description);
-const navigation = document.createElement("span"); navigation.style.cssText = "display:flex;gap:14px;white-space:nowrap";
-for (const [route, label] of [["settings", "设置"], ["action", "结果窗口"], ["quick-ask", "快捷助手"], ["toolbar", "工具栏"], ["screenshot", "截图"], ["screenshots", "我的图片"], ["pin", "贴图"]]) {
+const navigation = document.createElement("span"); navigation.style.cssText = "display:flex;gap:10px;white-space:nowrap;flex-wrap:wrap";
+for (const [route, label] of [["settings", "设置"], ["action", "结果窗口"], ["quick-ask", "快捷助手"], ["toolbar", "工具栏"], ["screenshot", "截图"], ["screenshots", "我的图片"], ["chooseWrap", "设备外壳"], ["tray-menu", "托盘菜单"], ["pin", "贴图"]]) {
   const link = document.createElement("a"); link.href = "#/" + route; link.textContent = label;
   if (route === "screenshot") link.addEventListener("click", (event) => {
     if (location.hash !== "#/screenshot") return;
@@ -245,6 +255,9 @@ for (const [route, label] of [["settings", "设置"], ["action", "结果窗口"]
   link.style.cssText = "color:inherit;text-decoration:underline"; navigation.append(link);
 }
 notice.append(navigation); document.body.prepend(notice);
+const previewStyle = document.createElement("style");
+previewStyle.textContent = ".wrap-body .wrap-chooser { position: relative; height: 100%; }";
+document.head.append(previewStyle);
 const fit = () => {
   mockCurrentWindow();
   const target = document.getElementById("root"); target.style.width = ""; target.style.height = "calc(100% - " + notice.getBoundingClientRect().height + "px)";
